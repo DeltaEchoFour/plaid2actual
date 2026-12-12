@@ -30,7 +30,7 @@ export const DEFAULT_SYNC_INTERVAL = 360;
 /** Fill in defaults for a user's record in the database (mutates and returns it). */
 export function withDefaults(user = {}) {
     user.plaid = { clientId: "", secret: "", countryCodes: ["US"], itemLimit: 10, redirectUri: "", ...user.plaid };
-    user.actual = { serverUrl: "", apiKey: "", encryptionPassword: "", budgetId: "", budgetName: "", ...user.actual };
+    user.actual = { serverUrl: "", apiKey: "", encryptionPassword: "", budgetId: "", budgetName: "", previousBudgetId: "", previousBudgetName: "", ...user.actual };
     user.sync = { intervalMinutes: DEFAULT_SYNC_INTERVAL, lastRunAt: null, ...user.sync };
     user.envs ??= {};
     user.runs ??= [];
@@ -218,31 +218,46 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             hasEncryptionPassword: Boolean(a.encryptionPassword),
             budgetId: a.budgetId,
             budgetName: a.budgetName,
+            previousBudgetId: a.previousBudgetId,
+            previousBudgetName: a.previousBudgetName,
         };
     }
 
+    /**
+     * Save the server connection. A new address or API key clears the chosen budget, so it has to be picked again.
+     * Mappings and sync progress are kept until a *different* budget is picked (see selectBudget): a new address may
+     * well be the same server, and the same budget must not be imported from scratch.
+     */
     async function updateActualSettings(userId, input = {}) {
         const cipher = keyFor(userId);
         const serverUrl = String(input.serverUrl ?? "").trim().replace(/\/+$/, "");
         if (!isHttpUrl(serverUrl)) throw new UserError("Server URL must be an http:// or https:// address.");
 
         await updateUser(userId, (user) => {
+            const old = user.actual;
             const apiKey = String(input.apiKey ?? "").trim();
-            if (!apiKey && !user.actual.apiKey) throw new UserError("An Actual API key is required.");
             const encryptionPassword = String(input.encryptionPassword ?? "");
-            const serverChanged = serverUrl !== user.actual.serverUrl;
-            if (serverChanged && running.has(userId)) throw new UserError("An import is running. Change the server when it's finished.", 409);
-            if (serverChanged && user.actual.budgetId) resetForNewBudget(user);
+            const serverChanged = serverUrl !== old.serverUrl;
+            const keyChanged = Boolean(apiKey) && (!old.apiKey || apiKey !== cipher.decrypt(old.apiKey));
+            const connectionChanged = serverChanged || keyChanged;
+            if (connectionChanged && running.has(userId)) throw new UserError("An import is running. Change the server when it's finished.", 409);
+            // Saved secrets are never sent to an address they weren't entered for.
+            if (!apiKey && (serverChanged || !old.apiKey)) {
+                throw new UserError(old.apiKey ? "Enter an API key for the new server address." : "An Actual API key is required.");
+            }
+            const keptEncryptionPassword = serverChanged ? "" : old.encryptionPassword;
             user.actual = {
                 serverUrl,
-                // Write-only: an empty field keeps the stored value.
-                apiKey: apiKey ? cipher.encrypt(apiKey) : user.actual.apiKey,
+                // Write-only: an empty field keeps the stored value (for the same address).
+                apiKey: apiKey ? cipher.encrypt(apiKey) : old.apiKey,
                 encryptionPassword: input.clearEncryptionPassword
                     ? ""
-                    : encryptionPassword ? cipher.encrypt(encryptionPassword) : user.actual.encryptionPassword,
-                // A different server has different budgets.
-                budgetId: serverChanged ? "" : String(input.budgetId ?? user.actual.budgetId),
-                budgetName: serverChanged ? "" : String(input.budgetName ?? user.actual.budgetName),
+                    : encryptionPassword ? cipher.encrypt(encryptionPassword) : keptEncryptionPassword,
+                budgetId: connectionChanged ? "" : old.budgetId,
+                budgetName: connectionChanged ? "" : old.budgetName,
+                // The budget imported into before, to tell "the same one again" from a different one.
+                previousBudgetId: connectionChanged ? old.budgetId || old.previousBudgetId : old.previousBudgetId,
+                previousBudgetName: connectionChanged ? old.budgetName || old.previousBudgetName : old.previousBudgetName,
             };
         });
         return getActualSettings(userId);
@@ -266,9 +281,12 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
         await updateUser(userId, (user) => {
             // Checked again here: an import may have started while the budgets were being listed.
             if (running.has(userId)) throw new UserError("An import is running. Change the budget when it's finished.", 409);
-            if (user.actual.budgetId && user.actual.budgetId !== budget.value) resetForNewBudget(user);
+            const before = user.actual.budgetId || user.actual.previousBudgetId;
+            if (before && before !== budget.value) resetForNewBudget(user);
             user.actual.budgetId = budget.value;
             user.actual.budgetName = budget.name;
+            user.actual.previousBudgetId = "";
+            user.actual.previousBudgetName = "";
         });
         return getActualSettings(userId);
     }

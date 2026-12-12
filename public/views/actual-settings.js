@@ -20,6 +20,11 @@ export function budgetGone(savedId, budgets) {
     return Boolean(savedId) && !budgets.some((b) => b.value === savedId);
 }
 
+/** Whether the URL typed differs from the saved one (trailing slashes don't count). */
+export function serverMoved(saved, typed) {
+    return Boolean(saved) && typed.trim().replace(/\/+$/, "") !== saved;
+}
+
 export async function render(ctx) {
     const s = await api("GET", "/api/settings/actual");
 
@@ -36,36 +41,42 @@ function serverForm(ctx, s) {
     const e2e = h("input", { type: "password", autocomplete: "new-password", placeholder: s.hasEncryptionPassword ? "Saved. Leave blank to keep it." : "Only if your budget is end-to-end encrypted" });
     const clearE2e = s.hasEncryptionPassword && h("input", { type: "checkbox", id: "actual-e2e-clear" });
 
+    const clearE2eLabel = clearE2e && h("label", { class: "check", for: "actual-e2e-clear" }, clearE2e, h("span", {}, "Remove the saved encryption password"));
+    const note = h("div", {});
     const save = h("button", { class: "btn btn--primary", type: "submit" }, "Save server");
     const form = h("form", { class: "form" },
         field({ id: "actual-url", label: "Server URL", hint: "As reachable from the plaid2actual container. On the same Docker network, use the service name, e.g. http://actual_server:5006.", control: url }),
         field({ id: "actual-api-key", label: "API key", hint: "In Actual: Settings → General → Security → API keys → Add key. It is shown only once, so paste it here right away. Stored encrypted.", control: apiKey }),
         field({ id: "actual-e2e", label: "End-to-end encryption password", hint: "Leave empty unless you turned on end-to-end encryption in Actual.", control: e2e }),
-        clearE2e && h("label", { class: "check", for: "actual-e2e-clear" }, clearE2e, h("span", {}, "Remove the saved encryption password")),
+        clearE2eLabel,
+        note,
         error.el,
         h("div", { class: "form__actions" }, save));
+
+    // At a new address the saved secrets don't apply, and a new address or key means choosing the budget again.
+    const update = () => {
+        const moved = serverMoved(s.serverUrl, url.value);
+        apiKey.placeholder = s.hasApiKey && !moved ? "Saved. Leave blank to keep it." : moved ? "Enter a key for the new address" : "";
+        e2e.placeholder = s.hasEncryptionPassword && !moved ? "Saved. Leave blank to keep it." : "Only if your budget is end-to-end encrypted";
+        if (clearE2eLabel) clearE2eLabel.hidden = moved;
+        mount(note, (moved || apiKey.value) && (s.budgetId || s.previousBudgetId) && callout(Kind.INFO, h("p", {},
+            "After saving, choose your budget again. If it's the same budget, your account mappings and import history are kept.")));
+    };
+    url.addEventListener("input", update);
+    apiKey.addEventListener("input", update);
 
     form.addEventListener("submit", async (e) => {
         e.preventDefault();
         error.clear();
-        const newServer = s.serverUrl && s.budgetId && url.value.trim().replace(/\/+$/, "") !== s.serverUrl;
-        if (newServer) {
-            const ok = await confirmDialog({
-                title: "Switch Actual server?",
-                body: h("p", {}, "A different server has different budgets. Your account mappings will be cleared, and the next import brings each bank's full history into the budget you choose."),
-                confirmLabel: "Switch server",
-            });
-            if (!ok) return;
-        }
         await busy(save, "Saving…", async () => {
             try {
-                await api("PUT", "/api/settings/actual", {
+                const res = await api("PUT", "/api/settings/actual", {
                     serverUrl: url.value,
                     apiKey: apiKey.value,
                     encryptionPassword: e2e.value,
-                    clearEncryptionPassword: clearE2e?.checked ?? false,
+                    clearEncryptionPassword: (!serverMoved(s.serverUrl, url.value) && clearE2e?.checked) || false,
                 });
-                toast("Actual server saved.");
+                toast(res.budgetId ? "Actual server saved." : "Actual server saved. Now choose the budget below.");
                 ctx.rerender();
             } catch (err) {
                 error.show(err.message);
@@ -79,9 +90,14 @@ function budgetPicker(ctx, s) {
     const wrap = h("div", { style: "display:grid;gap:var(--s4)" });
     const error = errorSlot();
 
+    // The budget chosen now or, after the connection changed, the one chosen before it.
+    const lastId = s.budgetId || s.previousBudgetId;
+    const lastName = s.budgetName || s.previousBudgetName || lastId;
     const current = s.budgetId
         ? h("p", {}, "Importing into ", h("strong", {}, s.budgetName || s.budgetId), ".")
-        : callout(Kind.INFO, h("p", {}, "Choose the budget to import into."));
+        : callout(Kind.INFO, h("p", {}, lastId
+            ? `Imports are paused until you choose a budget. Choose "${lastName}" again to keep your account mappings and import history.`
+            : "Choose the budget to import into."));
 
     async function load() {
         mount(wrap, current, loading("Connecting to your Actual server…"));
@@ -93,11 +109,11 @@ function budgetPicker(ctx, s) {
             return;
         }
         if (!ctx.isCurrent()) return;
-        const gone = budgetGone(s.budgetId, budgets);
+        const gone = budgetGone(lastId, budgets);
         if (!budgets.length) {
             mount(wrap, !gone && current,
                 callout(Kind.WARN, h("p", {}, gone
-                    ? `Your saved budget "${s.budgetName || s.budgetId}" wasn't found on the server (it was deleted, or this API key can't see it), and no other budgets are visible. Create one in Actual or check your API key, then try again.`
+                    ? `Your saved budget "${lastName}" wasn't found on the server (it was deleted, or this API key can't see it), and no other budgets are visible. Create one in Actual or check your API key, then try again.`
                     : "This server has no budgets yet. Create one in Actual, then try again.")), h("button", { class: "btn btn--secondary", type: "button", onClick: load }, "Try again"));
             return;
         }
@@ -105,11 +121,11 @@ function budgetPicker(ctx, s) {
         const labels = budgetLabels(budgets);
         const select = h("select", {},
             gone && h("option", { value: "", selected: true }, "Choose a budget…"),
-            budgets.map((b, i) => h("option", { value: b.value, selected: b.value === s.budgetId }, labels[i])));
+            budgets.map((b, i) => h("option", { value: b.value, selected: b.value === lastId }, labels[i])));
         const save = h("button", { class: "btn btn--primary", type: "submit" }, "Use this budget");
         const form = h("form", { class: "form" },
             gone
-                ? callout(Kind.WARN, h("p", {}, `Your saved budget "${s.budgetName || s.budgetId}" wasn't found on the server (it was deleted, or this API key can't see it), so imports can't open it. If you deleted it and made a new one, choose the new budget; otherwise check your API key. Your account mappings will be cleared and each bank's full history imported into it.`))
+                ? callout(Kind.WARN, h("p", {}, `Your saved budget "${lastName}" wasn't found on the server (it was deleted, or this API key can't see it), so imports can't open it. If you deleted it and made a new one, choose the new budget; otherwise check your API key. Your account mappings will be cleared and each bank's full history imported into it.`))
                 : callout(Kind.OK, h("p", {}, "Connected to your Actual server.")),
             field({ id: "actual-budget", label: "Budget", control: select }),
             error.el,
@@ -121,7 +137,7 @@ function budgetPicker(ctx, s) {
                 error.show("Choose a budget.");
                 return;
             }
-            if (s.budgetId && select.value !== s.budgetId) {
+            if (lastId && select.value !== lastId) {
                 const ok = await confirmDialog({
                     title: "Switch budget?",
                     body: h("p", {}, "Your account mappings will be cleared, and the next import brings each bank's full history into the new budget."),

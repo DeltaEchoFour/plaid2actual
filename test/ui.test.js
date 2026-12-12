@@ -85,6 +85,12 @@ test("the import summary always includes notes, such as a skipped mapping", asyn
     assert.equal(runSummary({ accounts: [], notes: [] }), "Nothing imported.");
 });
 
+test("a changed server address is noticed, ignoring trailing slashes", async () => {
+    const { serverMoved } = await import("../public/views/actual-settings.js");
+    const cases = [["http://a:5006", "http://a:5006/", false], ["http://a:5006", " http://a:5006 ", false], ["http://a:5006", "http://b:5006", true], ["", "http://b:5006", false]];
+    for (const [saved, typed, moved] of cases) assert.equal(serverMoved(saved, typed), moved, `${saved} -> ${typed}`);
+});
+
 test("the Plaid plan is Trial (10) or Full (unlimited), and any other saved limit reads as Trial", async () => {
     const { PLANS, planFor } = await import("../public/views/plaid-settings.js");
     assert.deepEqual(PLANS.map((p) => p.limit), [10, -1]);

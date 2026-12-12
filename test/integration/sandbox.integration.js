@@ -195,6 +195,8 @@ describe("Plaid Sandbox + Actual server", { skip, timeout: 10 * 60_000, concurre
         const r = await call("GET", "/api/actual/budgets");
         assert.equal(r.status, 502);
         ok(await call("PUT", "/api/settings/actual", { serverUrl: env.ACTUAL_TEST_SERVER_URL, apiKey: await actualToken() }), "restore key");
+        // A new key clears the choice of budget.
+        ok(await call("PUT", "/api/settings/actual/budget", { budgetId: ctx.budgetId }), "select budget again");
     });
 
     test("link a Sandbox bank and load its accounts", async () => {

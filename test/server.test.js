@@ -394,14 +394,14 @@ describe("settings", () => {
         assert.equal((await ctx.call("GET", "/api/status")).body.testMode, false);
     });
 
-    test("Actual settings: validated, secrets write-only, and a new server clears the budget", async () => {
+    test("Actual settings: validated, secrets write-only, and a new address or key clears the budget", async () => {
         const ctx = await makeApp();
         await signUp(ctx);
         assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "ftp://x", apiKey: "p" })).status, 400);
         assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006" })).status, 400);
 
         let r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006/", apiKey: ACTUAL_API_KEY, encryptionPassword: "e2e-secret" });
-        assert.deepEqual(r.body, { serverUrl: "http://actual:5006", hasApiKey: true, hasEncryptionPassword: true, budgetId: "", budgetName: "" });
+        assert.deepEqual(r.body, { serverUrl: "http://actual:5006", hasApiKey: true, hasEncryptionPassword: true, budgetId: "", budgetName: "", previousBudgetId: "", previousBudgetName: "" });
         assert.ok(!ctx.raw().includes(ACTUAL_API_KEY) && !ctx.raw().includes("e2e-secret"));
 
         assert.deepEqual((await ctx.call("GET", "/api/actual/budgets")).body, [{ name: "Test budget", value: "g1" }]);
@@ -413,10 +413,32 @@ describe("settings", () => {
 
         // Same server, no key: keeps the key and budget; encryption password can be cleared.
         r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", clearEncryptionPassword: true });
-        assert.deepEqual(r.body, { serverUrl: "http://actual:5006", hasApiKey: true, hasEncryptionPassword: false, budgetId: "g1", budgetName: "Test budget" });
+        assert.deepEqual(r.body, { serverUrl: "http://actual:5006", hasApiKey: true, hasEncryptionPassword: false, budgetId: "g1", budgetName: "Test budget", previousBudgetId: "", previousBudgetName: "" });
 
+        // Saving the same key again changes nothing.
+        r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", apiKey: ACTUAL_API_KEY });
+        assert.equal(r.body.budgetId, "g1");
+
+        // A new key: the budget has to be chosen again.
+        r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", apiKey: "another key", encryptionPassword: "e2e-secret" });
+        assert.deepEqual([r.body.budgetId, r.body.previousBudgetId, r.body.previousBudgetName], ["", "g1", "Test budget"]);
+        assert.equal((await ctx.call("GET", "/api/status")).body.actualConfigured, false);
+
+        // A new address: saved secrets are never sent there, so a key is required and the old password is dropped.
         r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006" });
-        assert.equal(r.body.budgetId, "");
+        assert.equal(r.status, 400);
+        assert.match(r.body.error, /new server address/);
+        r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006", apiKey: "other key" });
+        assert.deepEqual([r.body.budgetId, r.body.previousBudgetId, r.body.hasEncryptionPassword], ["", "g1", false]);
+        await ctx.call("GET", "/api/actual/budgets");
+        assert.deepEqual(runnerCalls.at(-1).creds, { serverUrl: "http://other:5006", apiKey: "other key", encryptionPassword: "", budgetId: "" });
+    });
+
+    test("the budget can only be chosen through its own route", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        const r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://actual:5006", budgetId: "sneaky", budgetName: "Sneaky" });
+        assert.equal(r.body.budgetId, "g1");
     });
 
     test("Actual connection problems come back as readable errors", async () => {
@@ -710,8 +732,18 @@ describe("review fixes", () => {
         assert.deepEqual(Object.keys(state().mappings), [checking]);
         assert.equal(state().items[itemId].cursor, "cur-9");
 
-        // A different server: mappings are gone and the bank syncs from the start.
-        await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006" });
+        // A new address with the same budget: everything imported so far is kept.
+        await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006", apiKey: "other key" });
+        assert.deepEqual(Object.keys(state().mappings), [checking]);
+        assert.equal(state().items[itemId].cursor, "cur-9");
+        await ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "g1" });
+        assert.deepEqual(Object.keys(state().mappings), [checking]);
+        assert.equal(state().items[itemId].cursor, "cur-9");
+
+        // A different budget: mappings are gone and the bank syncs from the start. Also when the address changed first.
+        await ctx.db.update((d) => { d.data[userId].actual.budgetId = "an-older-budget"; });
+        await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://third:5006", apiKey: "third key" });
+        await ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "g1" });
         assert.deepEqual(state().mappings, {});
         assert.equal(state().items[itemId].cursor, null);
     });
@@ -1062,7 +1094,7 @@ describe("review fixes (2)", () => {
         await ctx.call("PUT", "/api/mappings", { [checking]: "acc-chk" });
         const running = ctx.service.importNow(ctx.db.read().users[0].id, {});
         assert.equal((await ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "g1" })).status, 409);
-        assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006" })).status, 409);
+        assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006", apiKey: "p" })).status, 409);
         await running;
         assert.equal((await ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "g1" })).status, 200, "fine afterwards");
     });

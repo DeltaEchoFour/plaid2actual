@@ -85,6 +85,17 @@ test("the import summary always includes notes, such as a skipped mapping", asyn
     assert.equal(runSummary({ accounts: [], notes: [] }), "Nothing imported.");
 });
 
+test("an account's changes in a run leave out the zeros", async () => {
+    const { accountChanges } = await import("../public/views/sync.js");
+    const cases = [
+        [{ name: "Checking", added: 3, updated: 0, removed: 0 }, "Checking: 3 new"],
+        [{ name: "Card", added: 0, updated: 2, removed: 1 }, "Card: 2 updated, 1 removed"],
+        [{ name: "Savings", added: 1, updated: 1, removed: 1 }, "Savings: 1 new, 1 updated, 1 removed"],
+        [{ name: "Empty", added: 0, updated: 0, removed: 0 }, "Empty: no changes"],
+    ];
+    for (const [account, expected] of cases) assert.equal(accountChanges(account), expected);
+});
+
 test("moving a bank account off a closed or deleted account: the start date comes from the old account only", async () => {
     const { movedStartDate } = await import("../public/views/mapping.js");
     const cases = [

@@ -7,7 +7,13 @@ import { dateTime, relativeTime, duration, money } from "../lib/format.js";
 const PRESETS = [60, 180, 360, 720, 1440];
 const UNLOCK_FILE_PROBLEMS = { missing: "not mounted", unreadable: "not readable", weak: "not random enough" };
 
-/** "Checking +3 ~1 −0, Card +1" for a run. */
+/** What changed in one account: "Checking: 3 new, 1 updated", or "Checking: no changes". Zeros are left out. */
+export function accountChanges(a) {
+    const parts = [[a.added, "new"], [a.updated, "updated"], [a.removed, "removed"]].filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`);
+    return `${a.name}: ${parts.length ? parts.join(", ") : "no changes"}`;
+}
+
+/** "3 new transactions across 2 accounts." for a run. */
 export function runSummary(run) {
     const notes = run.notes?.length ? ` ${run.notes.join(" ")}` : "";
     if (!run.accounts?.length) return notes ? notes.trim() : "Nothing imported.";
@@ -165,7 +171,7 @@ function runsTable(runs) {
                     h("td", {},
                         h("div", {}, runSummary(run)),
                         run.accounts?.length > 0 && h("div", { class: "muted num", style: "font-size:0.85rem" },
-                            run.accounts.map((a) => `${a.name}: +${a.added} new, ${a.updated} updated, ${a.removed} removed`).join(" · ")),
+                            run.accounts.map(accountChanges).join(" · ")),
                         run.errors?.length > 0 && h("ul", { class: "run-errors" }, run.errors.map((e) => h("li", {}, e))))))))));
 }
 

@@ -85,6 +85,14 @@ test("the import summary always includes notes, such as a skipped mapping", asyn
     assert.equal(runSummary({ accounts: [], notes: [] }), "Nothing imported.");
 });
 
+test("the Plaid plan is Trial (10) or Full (unlimited), and any other saved limit reads as Trial", async () => {
+    const { PLANS, planFor } = await import("../public/views/plaid-settings.js");
+    assert.deepEqual(PLANS.map((p) => p.limit), [10, -1]);
+    for (const [saved, expected] of [[10, "trial"], [-1, "full"], [5, "trial"], [0, "trial"], [undefined, "trial"]]) {
+        assert.equal(planFor(saved).id, expected, String(saved));
+    }
+});
+
 test("an account's changes in a run leave out the zeros", async () => {
     const { accountChanges } = await import("../public/views/sync.js");
     const cases = [

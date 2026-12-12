@@ -10,11 +10,11 @@ services:
       - no-new-privileges:true
     # Optional: keep importing after a restart without logging in. Read "Keeping imports running after a
     # restart" in the README first, since it lowers how well your saved credentials are protected.
-    # To use it, delete the "# " (the hash and the space after it) at the start of the next two lines and of
-    # the last three lines, and keep everything else as is, so "secrets:" lines up with "services:" at the end.
-    # secrets:
-    #   - unlock_key
+    # To use it, delete just the "#" character at the start of each of the five lines below (the next two and
+    # the last three), and keep every other space, so the top-level "secrets:" lines up with "services:".
+    #secrets:
+    #  - unlock_key
 
-# secrets:
-#   unlock_key:
-#     file: ./secrets/unlock_key
+#secrets:
+#  unlock_key:
+#    file: ./secrets/unlock_key

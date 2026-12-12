@@ -152,12 +152,12 @@ function budgetPicker(ctx, s) {
                 try {
                     const res = await api("PUT", "/api/settings/actual/budget", { budgetId: select.value });
                     toast(`Importing into ${res.budgetName}.`);
-                    ctx.rerender();
+                    if (ctx.isCurrent()) ctx.rerender(); // never re-draw another page the user has moved to
                 } catch (err) {
                     // The settings changed elsewhere: this list may be the old server's, so load the page again.
-                    if (err.status === 409) {
+                    if (err.status === 412) {
                         toast(err.message, Kind.DANGER);
-                        ctx.rerender();
+                        if (ctx.isCurrent()) ctx.rerender();
                         return;
                     }
                     error.show(err.message);

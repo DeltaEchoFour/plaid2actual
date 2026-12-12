@@ -301,7 +301,8 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             if (running.has(userId)) throw new UserError("An import is running. Change the budget when it's finished.", 409);
             // The budgets listed must still be the ones on the saved server (another tab may have changed it).
             if (`${user.actual.serverUrl}\n${user.actual.apiKey}` !== listedFor) {
-                throw new UserError("The server settings changed while choosing the budget. Choose it again.", 409);
+                // 412, not 409: the page reloads its list for this one, and must not for "an import is running".
+                throw new UserError("The server settings changed while choosing the budget. Choose it again.", 412);
             }
             const before = user.actual.budgetId || user.actual.previousBudgetId;
             if (before && before !== budget.value) resetForNewBudget(user);

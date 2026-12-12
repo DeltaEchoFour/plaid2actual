@@ -462,7 +462,7 @@ describe("settings", () => {
             await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006", apiKey: "other key" });
             release();
             const r = await choosing;
-            assert.equal(r.status, 409);
+            assert.equal(r.status, 412, "told apart from an import that's running (409)");
             assert.equal((await ctx.call("GET", "/api/settings/actual")).body.budgetId, "", "the old server's budget isn't saved");
         } finally {
             budgetsGate = null;

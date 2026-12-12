@@ -85,7 +85,7 @@ function autoUnlockForm(ctx, unlock) {
                 error.show(err.message);
             }
         });
-        return h("div", { class: "form" },
+        return h("div", { class: "form form--wide" },
             unlock.working
                 ? callout(Kind.OK, h("p", {}, "On. After a restart, imports continue without a login. Changing settings still needs your password."))
                 : callout(Kind.WARN, h("p", {}, unlock.keyFile === "ok"
@@ -95,7 +95,7 @@ function autoUnlockForm(ctx, unlock) {
             h("div", { class: "form__actions" }, off));
     }
     if (unlock.keyFile !== "ok") {
-        return h("div", { class: "form" },
+        return h("div", { class: "form form--wide" },
             h("p", { class: "muted" }, unlock.keyFile === "missing"
                 ? "Off. To use this, mount an unlock key file in the container as a Docker secret named unlock_key, then restart plaid2actual. The README has the steps."
                 : unlock.keyFile === "unreadable"
@@ -104,10 +104,13 @@ function autoUnlockForm(ctx, unlock) {
     }
     const password = h("input", { type: "password", autocomplete: "current-password" });
     const on = h("button", { class: "btn btn--primary", type: "submit" }, "Turn on");
-    const form = h("form", { class: "form" },
+    // The warning above spans the card; the password box stays a normal width.
+    const passwordField = field({ id: "unlock-password", label: "Your password", hint: "To confirm it's you.", control: password });
+    passwordField.style.maxWidth = "560px";
+    const form = h("form", { class: "form form--wide" },
         h("p", { class: "muted" }, "Off. The unlock key file is mounted."),
         risk,
-        field({ id: "unlock-password", label: "Your password", hint: "To confirm it's you.", control: password }),
+        passwordField,
         error.el,
         h("div", { class: "form__actions" }, on));
     form.addEventListener("submit", async (e) => {

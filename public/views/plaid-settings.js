@@ -5,8 +5,8 @@ import { card, field, errorSlot, busy, toast, externalLink } from "../lib/ui.js"
 
 /** The two Plaid plans we offer: how many bank logins (Items) each allows. -1 means no limit. */
 export const PLANS = [
-    { id: "trial", label: "Trial (10 connections)", limit: 10 },
-    { id: "full", label: "Full (unlimited)", limit: -1 },
+    { id: "trial", label: "Trial", detail: "10 bank logins, ever. Unlinking one doesn't give it back.", limit: 10 },
+    { id: "full", label: "Full", detail: "No limit on bank logins.", limit: -1 },
 ];
 
 /** The plan for a saved connection limit: unlimited is Full, anything else is Trial. */
@@ -19,7 +19,13 @@ export async function render(ctx) {
     const clientId = h("input", { type: "text", value: s.clientId, autocomplete: "off", spellcheck: "false" });
     const secret = h("input", { type: "password", autocomplete: "new-password", placeholder: s.hasSecret ? "Saved. Leave blank to keep it." : "" });
     const countries = h("input", { type: "text", value: s.countryCodes.join(", "), autocomplete: "off", spellcheck: "false" });
-    const plan = h("select", {}, PLANS.map((p) => h("option", { value: p.id, selected: p.id === planFor(s.itemLimit).id }, p.label)));
+    const current = planFor(s.itemLimit).id;
+    const planInputs = PLANS.map((p) => h("input", { type: "radio", name: "plaid-plan", id: `plaid-plan-${p.id}`, value: p.id, checked: p.id === current }));
+    const planField = h("fieldset", { class: "radios" },
+        h("legend", {}, "Plaid plan"),
+        PLANS.map((p, i) => h("label", { class: "check", for: `plaid-plan-${p.id}` }, planInputs[i],
+            h("span", {}, h("strong", {}, p.label), " ", h("span", { class: "muted" }, p.detail)))),
+        h("p", { class: "field__hint" }, "Only used for warnings about how many connections are left."));
     const redirect = h("input", { type: "url", value: s.redirectUri, placeholder: "https://", autocomplete: "off" });
 
     const save = h("button", { class: "btn btn--primary", type: "submit" }, "Save Plaid settings");
@@ -29,7 +35,7 @@ export async function render(ctx) {
             ? "Test mode: your Sandbox secret. It's stored encrypted and never shown again."
             : "Your Production secret (not the Sandbox one). It's stored encrypted and never shown again.", control: secret }),
         field({ id: "plaid-countries", label: "Bank countries", hint: "Two-letter codes, separated by commas, e.g. US, CA.", control: countries }),
-        field({ id: "plaid-limit", label: "Plaid plan", hint: "Trial allows 10 bank logins, ever. Full has no limit. Only used for warnings.", control: plan }),
+        planField,
         h("details", { class: "advanced", open: Boolean(s.redirectUri) },
             h("summary", {}, "OAuth on phones"),
             field({ id: "plaid-redirect", label: "Redirect URI", hint: "Only needed to link OAuth banks (like Chase) from a phone. Add the same address under Allowed redirect URIs in the Plaid Dashboard.", control: redirect })),
@@ -45,7 +51,7 @@ export async function render(ctx) {
                     clientId: clientId.value,
                     secret: secret.value,
                     countryCodes: countries.value,
-                    itemLimit: PLANS.find((p) => p.id === plan.value).limit,
+                    itemLimit: PLANS.find((p) => planInputs.find((i) => i.checked)?.value === p.id)?.limit ?? PLANS[0].limit,
                     redirectUri: redirect.value,
                 });
                 toast("Plaid settings saved.");

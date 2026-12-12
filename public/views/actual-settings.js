@@ -43,6 +43,7 @@ function serverForm(ctx, s) {
 
     const clearE2eLabel = clearE2e && h("label", { class: "check", for: "actual-e2e-clear" }, clearE2e, h("span", {}, "Remove the saved encryption password"));
     const note = h("div", {});
+    note.hidden = true;
     const save = h("button", { class: "btn btn--primary", type: "submit" }, "Save server");
     const form = h("form", { class: "form" },
         field({ id: "actual-url", label: "Server URL", hint: "As reachable from the plaid2actual container. On the same Docker network, use the service name, e.g. http://actual_server:5006.", control: url }),
@@ -57,10 +58,12 @@ function serverForm(ctx, s) {
     const update = () => {
         const moved = serverMoved(s.serverUrl, url.value);
         apiKey.placeholder = s.hasApiKey && !moved ? "Saved. Leave blank to keep it." : moved ? "Enter a key for the new address" : "";
-        e2e.placeholder = s.hasEncryptionPassword && !moved ? "Saved. Leave blank to keep it." : "Only if your budget is end-to-end encrypted";
-        if (clearE2eLabel) clearE2eLabel.hidden = moved;
-        mount(note, (moved || apiKey.value) && (s.budgetId || s.previousBudgetId) && callout(Kind.INFO, h("p", {},
-            "After saving, choose your budget again. If it's the same budget, your account mappings and import history are kept.")));
+        e2e.placeholder = !s.hasEncryptionPassword ? "Only if your budget is end-to-end encrypted"
+            : moved ? "Enter it again for the new address" : "Saved. Leave blank to keep it.";
+        const show = Boolean((moved || apiKey.value) && (s.budgetId || s.previousBudgetId));
+        note.hidden = !show; // an empty box would still take a gap in the form
+        mount(note, show && callout(Kind.INFO, h("p", {},
+            "With a new address or key, you'll choose your budget again after saving. If it's the same budget, your account mappings and import history are kept.")));
     };
     url.addEventListener("input", update);
     apiKey.addEventListener("input", update);
@@ -74,7 +77,7 @@ function serverForm(ctx, s) {
                     serverUrl: url.value,
                     apiKey: apiKey.value,
                     encryptionPassword: e2e.value,
-                    clearEncryptionPassword: (!serverMoved(s.serverUrl, url.value) && clearE2e?.checked) || false,
+                    clearEncryptionPassword: clearE2e?.checked ?? false,
                 });
                 toast(res.budgetId ? "Actual server saved." : "Actual server saved. Now choose the budget below.");
                 ctx.rerender();

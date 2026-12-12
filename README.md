@@ -62,7 +62,7 @@ plaid2actual connects to Actual with an API key, not your server password, so it
 3. **Copy the key right away.** Actual shows it only once. If you lose it, create a new one.
 4. Paste it into **Actual settings** in plaid2actual. It's stored encrypted, like your other credentials.
 
-To change the server address, key or budget, edit **Actual settings**. A new address needs a key again, and after a new address or key you choose the budget again; imports are paused until you do. Choosing the same budget keeps your account mappings and import history, so nothing is imported twice. Choosing a different one clears the mappings.
+To change the server address, key or budget, edit **Actual settings**. A new address needs a key again (and the encryption password, if your budget has one), and after a new address or key you choose the budget again; imports are paused until you do. Choosing the same budget keeps your account mappings and import history, so nothing is imported twice. Choosing a different one clears the mappings.
 
 To cut off plaid2actual, revoke the key in the same list. See Actual's [API documentation](https://actualbudget.org/docs/api/) for details.
 

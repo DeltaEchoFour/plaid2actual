@@ -37,6 +37,15 @@ export function withDefaults(user = {}) {
     return user;
 }
 
+/** A stored secret, or null if it can't be decrypted (so entering it again replaces it). */
+function readable(cipher, blob) {
+    try {
+        return cipher.decrypt(blob);
+    } catch {
+        return null;
+    }
+}
+
 /** `obj[key]` only if it's the object's own entry, so ids like "__proto__" can't reach Object.prototype. */
 const own = (obj, key) => (typeof key === "string" && Object.hasOwn(obj, key) ? obj[key] : undefined);
 
@@ -238,21 +247,24 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
             const apiKey = String(input.apiKey ?? "").trim();
             const encryptionPassword = String(input.encryptionPassword ?? "");
             const serverChanged = serverUrl !== old.serverUrl;
-            const keyChanged = Boolean(apiKey) && (!old.apiKey || apiKey !== cipher.decrypt(old.apiKey));
+            const keyChanged = Boolean(apiKey) && apiKey !== readable(cipher, old.apiKey);
             const connectionChanged = serverChanged || keyChanged;
             if (connectionChanged && running.has(userId)) throw new UserError("An import is running. Change the server when it's finished.", 409);
             // Saved secrets are never sent to an address they weren't entered for.
             if (!apiKey && (serverChanged || !old.apiKey)) {
                 throw new UserError(old.apiKey ? "Enter an API key for the new server address." : "An Actual API key is required.");
             }
-            const keptEncryptionPassword = serverChanged ? "" : old.encryptionPassword;
+            // Nor is the encryption password, and it mustn't silently disappear: an encrypted budget would stop opening.
+            if (serverChanged && old.encryptionPassword && !encryptionPassword && !input.clearEncryptionPassword) {
+                throw new UserError("Enter the encryption password again for the new server address, or tick Remove if the budget isn't encrypted.");
+            }
             user.actual = {
                 serverUrl,
                 // Write-only: an empty field keeps the stored value (for the same address).
-                apiKey: apiKey ? cipher.encrypt(apiKey) : old.apiKey,
+                apiKey: keyChanged ? cipher.encrypt(apiKey) : old.apiKey,
                 encryptionPassword: input.clearEncryptionPassword
                     ? ""
-                    : encryptionPassword ? cipher.encrypt(encryptionPassword) : keptEncryptionPassword,
+                    : encryptionPassword ? cipher.encrypt(encryptionPassword) : old.encryptionPassword,
                 budgetId: connectionChanged ? "" : old.budgetId,
                 budgetName: connectionChanged ? "" : old.budgetName,
                 // The budget imported into before, to tell "the same one again" from a different one.
@@ -275,12 +287,21 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
 
     async function selectBudget(userId, budgetId) {
         if (running.has(userId)) throw new UserError("An import is running. Change the budget when it's finished.", 409);
+        const connection = () => {
+            const { actual: a } = readUser(userId);
+            return `${a.serverUrl}\n${a.apiKey}`;
+        };
+        const listedFor = connection();
         const budgets = await listBudgets(userId);
         const budget = budgets.find((b) => b.value === budgetId);
         if (!budget) throw new UserError("That budget isn't on your Actual server.");
         await updateUser(userId, (user) => {
             // Checked again here: an import may have started while the budgets were being listed.
             if (running.has(userId)) throw new UserError("An import is running. Change the budget when it's finished.", 409);
+            // The budgets listed must still be the ones on the saved server (another tab may have changed it).
+            if (`${user.actual.serverUrl}\n${user.actual.apiKey}` !== listedFor) {
+                throw new UserError("The server settings changed while choosing the budget. Choose it again.", 409);
+            }
             const before = user.actual.budgetId || user.actual.previousBudgetId;
             if (before && before !== budget.value) resetForNewBudget(user);
             user.actual.budgetId = budget.value;

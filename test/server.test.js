@@ -34,9 +34,11 @@ let actualFails = false;
 /** Optional wrapper around the Actual API, to simulate Actual-side errors. */
 let wrapApi = (api) => api;
 const runnerCalls = [];
+let budgetsGate = null; // while set, listing budgets waits for it
 const runner = {
     async listBudgets(userId, creds) {
         runnerCalls.push({ op: "budgets", creds });
+        if (budgetsGate) await budgetsGate;
         if (actualFails) throw new ActualError("Could not connect to the Actual server: unreachable");
         return [{ name: "Test budget", value: "g1" }];
     },
@@ -429,9 +431,38 @@ describe("settings", () => {
         assert.equal(r.status, 400);
         assert.match(r.body.error, /new server address/);
         r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006", apiKey: "other key" });
-        assert.deepEqual([r.body.budgetId, r.body.previousBudgetId, r.body.hasEncryptionPassword], ["", "g1", false]);
+        assert.equal(r.status, 400, "a saved encryption password isn't silently dropped");
+        assert.match(r.body.error, /encryption password again/);
+        r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006", apiKey: "other key", encryptionPassword: "new-e2e" });
+        assert.deepEqual([r.body.budgetId, r.body.previousBudgetId, r.body.hasEncryptionPassword], ["", "g1", true]);
         await ctx.call("GET", "/api/actual/budgets");
-        assert.deepEqual(runnerCalls.at(-1).creds, { serverUrl: "http://other:5006", apiKey: "other key", encryptionPassword: "", budgetId: "" });
+        assert.deepEqual(runnerCalls.at(-1).creds, { serverUrl: "http://other:5006", apiKey: "other key", encryptionPassword: "new-e2e", budgetId: "" });
+        r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://third:5006", apiKey: "other key", clearEncryptionPassword: true });
+        assert.deepEqual([r.status, r.body.hasEncryptionPassword], [200, false]);
+
+        // A stored key that can't be read is simply replaced.
+        const userId = ctx.db.read().users[0].id;
+        await ctx.db.update((d) => { d.data[userId].actual.apiKey = "v1:broken"; });
+        assert.equal((await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://third:5006", apiKey: "fresh key" })).status, 200);
+    });
+
+    test("choosing a budget is refused if the server settings change while the budgets are loading", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        let release;
+        budgetsGate = new Promise((resolve) => { release = resolve; });
+        try {
+            const before = runnerCalls.length;
+            const choosing = ctx.call("PUT", "/api/settings/actual/budget", { budgetId: "g1" });
+            await until(() => runnerCalls.length > before, "the budgets to be listed");
+            await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://other:5006", apiKey: "other key" });
+            release();
+            const r = await choosing;
+            assert.equal(r.status, 409);
+            assert.equal((await ctx.call("GET", "/api/settings/actual")).body.budgetId, "", "the old server's budget isn't saved");
+        } finally {
+            budgetsGate = null;
+        }
     });
 
     test("the budget can only be chosen through its own route", async () => {

@@ -204,7 +204,7 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
 
         api.get("/api/actual/accounts", async (r) => service.listActualAccounts(id(r)));
         api.get("/api/mappings", async (r) => service.getMappings(id(r)));
-        api.put("/api/mappings", async (r) => service.setMappings(id(r), r.body));
+        api.put("/api/mappings", async (r) => service.setMappings(id(r), r.body, { budgetId: r.query.budgetId }));
 
         api.post("/api/import", async (r) => service.importNow(id(r), { actualAccountId: r.body?.actualAccountId || undefined }));
         api.get("/api/runs", async (r) => service.listRuns(id(r)));

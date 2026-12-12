@@ -154,6 +154,12 @@ function budgetPicker(ctx, s) {
                     toast(`Importing into ${res.budgetName}.`);
                     ctx.rerender();
                 } catch (err) {
+                    // The settings changed elsewhere: this list may be the old server's, so load the page again.
+                    if (err.status === 409) {
+                        toast(err.message, Kind.DANGER);
+                        ctx.rerender();
+                        return;
+                    }
                     error.show(err.message);
                 }
             });

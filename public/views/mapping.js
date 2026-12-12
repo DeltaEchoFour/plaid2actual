@@ -41,6 +41,8 @@ export async function render(ctx) {
     }
 
     // Loading Actual accounts downloads the budget, so it can take a few seconds.
+    // The budget these accounts belong to is asked for first, and sent back on save.
+    const { budgetId } = await api("GET", "/api/settings/actual");
     const [banks, actualAccounts, mappings] = await Promise.all([
         api("GET", "/api/banks"),
         api("GET", "/api/actual/accounts"),
@@ -168,7 +170,7 @@ export async function render(ctx) {
         }));
         await busy(save, "Saving…", async () => {
             try {
-                await api("PUT", "/api/mappings", body);
+                await api("PUT", `/api/mappings?budgetId=${encodeURIComponent(budgetId)}`, body);
                 const reimport = banksNeedingReimport(mappings, body, banks.banks);
                 toast(reimport.length
                     ? `Mapping saved. Newly chosen bank accounts only get new transactions: for their earlier ones, use Re-import history on ${reimport.join(", ")}.`

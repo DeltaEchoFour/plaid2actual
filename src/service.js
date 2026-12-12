@@ -262,9 +262,10 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
                 serverUrl,
                 // Write-only: an empty field keeps the stored value (for the same address).
                 apiKey: keyChanged ? cipher.encrypt(apiKey) : old.apiKey,
-                encryptionPassword: input.clearEncryptionPassword
-                    ? ""
-                    : encryptionPassword ? cipher.encrypt(encryptionPassword) : old.encryptionPassword,
+                // A password typed now wins over "Remove", which is about the saved one.
+                encryptionPassword: encryptionPassword
+                    ? cipher.encrypt(encryptionPassword)
+                    : input.clearEncryptionPassword ? "" : old.encryptionPassword,
                 budgetId: connectionChanged ? "" : old.budgetId,
                 budgetName: connectionChanged ? "" : old.budgetName,
                 // The budget imported into before, to tell "the same one again" from a different one.
@@ -700,12 +701,16 @@ export function createService({ db, keys, actual, plaidFactory = createPlaidClie
      * Replace all mappings: `{ [actualAccountId]: { plaidAccountId, startDate } | plaidAccountId | null }`.
      * Each Plaid account maps to one Actual account at most. startDate is optional: transactions dated before it
      * are skipped on that account's first import (later imports aren't limited).
+     * `budgetId` is the budget whose accounts the caller listed: if another one is chosen by now, nothing is saved.
      */
-    async function setMappings(userId, mappings = {}) {
+    async function setMappings(userId, mappings = {}, { budgetId } = {}) {
         if (typeof mappings !== "object" || Array.isArray(mappings) || mappings === null) {
             throw new UserError("Mappings must be an object of Actual account id → bank account.");
         }
         await updateUser(userId, (user) => {
+            if (budgetId !== undefined && budgetId !== user.actual.budgetId) {
+                throw new UserError("The Actual budget changed while this page was open. Reload it and choose the accounts again.", 409);
+            }
             const state = envState(user, plaidEnv);
             const next = {};
             const used = new Set();

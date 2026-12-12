@@ -440,6 +440,10 @@ describe("settings", () => {
         r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://third:5006", apiKey: "other key", clearEncryptionPassword: true });
         assert.deepEqual([r.status, r.body.hasEncryptionPassword], [200, false]);
 
+        // A password typed along with "Remove" is kept: "Remove" is about the old one.
+        r = await ctx.call("PUT", "/api/settings/actual", { serverUrl: "http://third:5006", encryptionPassword: "typed", clearEncryptionPassword: true });
+        assert.equal(r.body.hasEncryptionPassword, true);
+
         // A stored key that can't be read is simply replaced.
         const userId = ctx.db.read().users[0].id;
         await ctx.db.update((d) => { d.data[userId].actual.apiKey = "v1:broken"; });
@@ -463,6 +467,18 @@ describe("settings", () => {
         } finally {
             budgetsGate = null;
         }
+    });
+
+    test("mappings listed from another budget aren't saved", async () => {
+        const ctx = await makeApp();
+        await configure(ctx);
+        await linkBank(ctx);
+        for (const budgetId of ["an-old-budget", ""]) {
+            const r = await ctx.call("PUT", `/api/mappings?budgetId=${budgetId}`, { [checking]: "acc-chk" });
+            assert.equal(r.status, 409, budgetId);
+        }
+        assert.deepEqual((await ctx.call("GET", "/api/mappings")).body, {});
+        assert.equal((await ctx.call("PUT", "/api/mappings?budgetId=g1", { [checking]: "acc-chk" })).status, 200);
     });
 
     test("the budget can only be chosen through its own route", async () => {

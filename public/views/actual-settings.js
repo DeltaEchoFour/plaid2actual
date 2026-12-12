@@ -160,7 +160,9 @@ function budgetPicker(ctx, s) {
                         if (ctx.isCurrent()) ctx.rerender();
                         return;
                     }
-                    error.show(err.message);
+                    // Still say so if the user has moved on: this form is no longer on screen.
+                    if (ctx.isCurrent()) error.show(err.message);
+                    else toast(err.message, Kind.DANGER);
                 }
             });
         });

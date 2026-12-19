@@ -177,10 +177,15 @@ async function findByImportedIds(actualInstance, accountId, importedIds) {
 /**
  * Apply one batch of /transactions/sync updates for a single Actual account.
  *
+ * Only posted transactions are imported: a pending one never reaches Actual (it arrives later, once posted, as a
+ * normal cleared transaction). A pending one we imported before this rule is still tracked, so it follows its
+ * posted version or goes away with it.
+ *
+ * - added, pending: skipped.
  * - added (posted, replacing a pending txn we already imported): re-key the existing Actual txn so the
  *   user's category/notes survive the pending → posted transition.
- * - added (new): imported via importTransactions (dedupes on imported_id, honours Actual rules).
- * - modified: amount/date/cleared updated in place.
+ * - added (new, posted): imported via importTransactions (dedupes on imported_id, honours Actual rules).
+ * - modified: amount/date/cleared updated in place (or imported, if posted and not there yet).
  * - removed: deleted from Actual.
  *
  * @param {{added: any[], modified: any[], removed: {transaction_id: string}[]}} changes already filtered to this account
@@ -188,7 +193,7 @@ async function findByImportedIds(actualInstance, accountId, importedIds) {
  */
 export async function applyPlaidChanges(actualInstance, accountId, changes, opts = {}) {
     const { since, dryRun } = opts;
-    const stats = { added: 0, updated: 0, removed: 0, skippedBeforeSince: 0, skippedReconciled: 0 };
+    const stats = { added: 0, updated: 0, removed: 0, skippedBeforeSince: 0, skippedReconciled: 0, skippedPending: 0 };
 
     const existing = await findByImportedIds(actualInstance, accountId, [
         ...changes.added.map((t) => t.pending_transaction_id),
@@ -200,6 +205,10 @@ export async function applyPlaidChanges(actualInstance, accountId, changes, opts
     const updates = [];
 
     for (const t of changes.added) {
+        if (t.pending) {
+            stats.skippedPending++;
+            continue;
+        }
         const pendingRow = t.pending_transaction_id && existing.get(t.pending_transaction_id);
         if (pendingRow) {
             updates.push([pendingRow, t]);
@@ -216,6 +225,8 @@ export async function applyPlaidChanges(actualInstance, accountId, changes, opts
         const row = existing.get(t.transaction_id);
         if (row) {
             updates.push([row, t]);
+        } else if (t.pending) {
+            stats.skippedPending++;
         } else if (!since || t.date >= since) {
             toImport.push(mapTransaction(accountId, t));
         }

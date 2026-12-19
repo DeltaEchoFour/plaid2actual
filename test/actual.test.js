@@ -101,8 +101,11 @@ test("re-importing the same transaction doesn't duplicate it", async () => {
     assert.equal((await all()).filter((t) => t.imported_id === "t1").length, 1);
 });
 
+/** A pending transaction already in Actual, as an earlier version of the app left it (pending ones aren't imported any more). */
+const insertPending = (id, date, amount) => actual.importTransactions(acct, [mapTransaction(acct, T(id, date, amount, { pending: true }))]);
+
 test("pending → posted updates the existing transaction and keeps the user's category", async () => {
-    await applyPlaidChanges(actual, acct, changes({ added: [T("p3", "2025-06-03", 5.5, { pending: true })] }));
+    await insertPending("p3", "2025-06-03", 5.5);
     const pending = await byImportedId("p3");
     assert.equal(pending.cleared, false);
     await actual.updateTransaction(pending.id, { category });
@@ -165,7 +168,7 @@ test("imports never change or delete a transaction the user reconciled", async (
 });
 
 test("a reconciled pending transaction still follows its posted id, without other changes", async () => {
-    await applyPlaidChanges(actual, acct, changes({ added: [T("rp-pend", "2025-07-10", 5, { pending: true })] }));
+    await insertPending("rp-pend", "2025-07-10", 5);
     const pending = await byImportedId("rp-pend");
     await actual.updateTransaction(pending.id, { reconciled: true });
     await applyPlaidChanges(actual, acct, changes({ added: [T("rp-post", "2025-07-11", 6, { pending_transaction_id: "rp-pend" })] }));
@@ -191,8 +194,8 @@ test("import errors name the transaction instead of only its bank id", () => {
 
 test("a dry run counts what would happen without touching Actual", async () => {
     const before = (await all()).length;
-    const result = await applyPlaidChanges(actual, acct, changes({ added: [T("dry-1", "2025-06-20", 5), T("dry-2", "2025-06-21", 6)] }), { dryRun: true });
-    assert.deepEqual([result.added, result.updated, result.removed, result.errors], [2, 0, 0, []]);
+    const result = await applyPlaidChanges(actual, acct, changes({ added: [T("dry-1", "2025-06-20", 5), T("dry-2", "2025-06-21", 6), T("dry-3", "2025-06-22", 7, { pending: true })] }), { dryRun: true });
+    assert.deepEqual([result.added, result.updated, result.removed, result.errors], [2, 0, 0, []], "a pending one isn't counted");
     assert.equal((await all()).length, before);
 });
 
@@ -206,4 +209,38 @@ test("the balance only counts cleared transactions up to today", async () => {
         { date: "2999-01-01", amount: 5000, cleared: true },
     ]);
     assert.equal(await getBalance(actual, account), 74.5);
+});
+
+// Last: these leave transactions behind that the tests above count.
+test("pending transactions are never imported; they arrive once posted", async () => {
+    const before = (await all()).length;
+    const pendingOnly = await applyPlaidChanges(actual, acct, changes({
+        added: [T("pe-1", "2025-08-01", 4, { pending: true })],
+        modified: [T("pe-2", "2025-08-01", 5, { pending: true })], // a pending one we never imported
+    }));
+    assert.deepEqual([pendingOnly.added, pendingOnly.updated, pendingOnly.skippedPending], [0, 0, 2]);
+    assert.equal((await all()).length, before, "nothing reached Actual");
+
+    // Plaid then posts one of them under a new id, and removes the pending id (which we never had).
+    const posted = await applyPlaidChanges(actual, acct, changes({
+        added: [T("po-1", "2025-08-02", 4, { pending_transaction_id: "pe-1" })],
+        removed: [{ transaction_id: "pe-1", account_id: "pa1" }],
+    }));
+    assert.deepEqual([posted.added, posted.updated, posted.removed], [1, 0, 0]);
+    const row = await byImportedId("po-1");
+    assert.deepEqual([row.amount, row.cleared], [-400, true]);
+
+    // A modified entry that is already posted and unknown is still imported, but a pending one never is.
+    const mixed = await applyPlaidChanges(actual, acct, changes({ modified: [T("po-2", "2025-08-03", 7), T("pe-3", "2025-08-03", 8, { pending: true })] }));
+    assert.deepEqual([mixed.added, mixed.skippedPending], [1, 1]);
+    assert.equal(await byImportedId("pe-3"), undefined);
+});
+
+test("a pending transaction imported earlier is still updated while it stays pending", async () => {
+    await insertPending("old-pend", "2025-08-10", 3);
+    const result = await applyPlaidChanges(actual, acct, changes({ modified: [T("old-pend", "2025-08-10", 3.5, { pending: true })] }));
+    assert.deepEqual([result.updated, result.skippedPending], [1, 0]);
+    assert.equal((await byImportedId("old-pend")).amount, -350);
+    await applyPlaidChanges(actual, acct, changes({ removed: [{ transaction_id: "old-pend", account_id: "pa1" }] }));
+    assert.equal(await byImportedId("old-pend"), undefined, "gone with the pending charge");
 });

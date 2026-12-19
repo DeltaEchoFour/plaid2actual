@@ -196,8 +196,8 @@ export async function applyPlaidChanges(actualInstance, accountId, changes, opts
     const stats = { added: 0, updated: 0, removed: 0, skippedBeforeSince: 0, skippedReconciled: 0, skippedPending: 0 };
 
     const existing = await findByImportedIds(actualInstance, accountId, [
-        ...changes.added.map((t) => t.pending_transaction_id),
-        ...changes.modified.map((t) => t.transaction_id),
+        ...changes.added.flatMap((t) => [t.pending_transaction_id, t.transaction_id]),
+        ...changes.modified.flatMap((t) => [t.transaction_id, t.pending_transaction_id]),
         ...changes.removed.map((t) => t.transaction_id),
     ]);
 
@@ -206,7 +206,10 @@ export async function applyPlaidChanges(actualInstance, accountId, changes, opts
 
     for (const t of changes.added) {
         if (t.pending) {
-            stats.skippedPending++;
+            // Never imported now, but one imported by an earlier version is still kept current (a re-import sends it again).
+            const row = existing.get(t.transaction_id);
+            if (row) updates.push([row, t]);
+            else stats.skippedPending++;
             continue;
         }
         const pendingRow = t.pending_transaction_id && existing.get(t.pending_transaction_id);
@@ -222,9 +225,12 @@ export async function applyPlaidChanges(actualInstance, accountId, changes, opts
     }
 
     for (const t of changes.modified) {
-        const row = existing.get(t.transaction_id);
+        // Its posted version may arrive as "modified" too: then the row is found by the pending id and re-keyed.
+        const pendingId = t.pending_transaction_id;
+        const row = existing.get(t.transaction_id) ?? (pendingId ? existing.get(pendingId) : undefined);
         if (row) {
             updates.push([row, t]);
+            if (pendingId) existing.delete(pendingId);
         } else if (t.pending) {
             stats.skippedPending++;
         } else if (!since || t.date >= since) {

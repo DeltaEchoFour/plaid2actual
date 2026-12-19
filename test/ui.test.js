@@ -106,6 +106,8 @@ test("an account's changes in a run leave out the zeros", async () => {
         [{ name: "Card", added: 0, updated: 2, removed: 1 }, "Card: 2 updated, 1 removed"],
         [{ name: "Savings", added: 1, updated: 1, removed: 1 }, "Savings: 1 new, 1 updated, 1 removed"],
         [{ name: "Empty", added: 0, updated: 0, removed: 0 }, "Empty: no changes"],
+        [{ name: "Held", added: 0, updated: 0, removed: 0, skippedPending: 2 }, "Held: 2 pending (waiting to post)"],
+        [{ name: "Mixed", added: 1, updated: 0, removed: 0, skippedPending: 1 }, "Mixed: 1 new, 1 pending (waiting to post)"],
     ];
     for (const [account, expected] of cases) assert.equal(accountChanges(account), expected);
 });

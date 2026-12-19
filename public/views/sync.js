@@ -7,9 +7,10 @@ import { dateTime, relativeTime, duration, money } from "../lib/format.js";
 const PRESETS = [60, 180, 360, 720, 1440];
 const UNLOCK_FILE_PROBLEMS = { missing: "not mounted", unreadable: "not readable", weak: "not random enough" };
 
-/** What changed in one account: "Checking: 3 new, 1 updated", or "Checking: no changes". Zeros are left out. */
+/** What changed in one account: "Checking: 3 new, 1 updated", or "Checking: no changes". Zeros are left out, and pending charges (not imported until they post) are counted so a missing one is explained. */
 export function accountChanges(a) {
-    const parts = [[a.added, "new"], [a.updated, "updated"], [a.removed, "removed"]].filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`);
+    const parts = [[a.added, "new"], [a.updated, "updated"], [a.removed, "removed"], [a.skippedPending, "pending (waiting to post)"]]
+        .filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`);
     return `${a.name}: ${parts.length ? parts.join(", ") : "no changes"}`;
 }
 

@@ -244,3 +244,18 @@ test("a pending transaction imported earlier is still updated while it stays pen
     await applyPlaidChanges(actual, acct, changes({ removed: [{ transaction_id: "old-pend", account_id: "pa1" }] }));
     assert.equal(await byImportedId("old-pend"), undefined, "gone with the pending charge");
 });
+
+test("a pending transaction imported earlier is refreshed when Plaid sends it again, and its posted version re-keys it when sent as modified", async () => {
+    await insertPending("again-1", "2025-09-01", 5);
+    const again = await applyPlaidChanges(actual, acct, changes({ added: [T("again-1", "2025-09-01", 5.5, { pending: true })] }));
+    assert.deepEqual([again.updated, again.skippedPending], [1, 0]);
+    assert.equal((await byImportedId("again-1")).amount, -550);
+
+    await insertPending("mod-1", "2025-09-02", 6);
+    const before = await byImportedId("mod-1");
+    const posted = await applyPlaidChanges(actual, acct, changes({ modified: [T("mod-2", "2025-09-03", 6, { pending_transaction_id: "mod-1" })] }));
+    assert.deepEqual([posted.added, posted.updated], [0, 1], "no second copy");
+    const row = await byImportedId("mod-2");
+    assert.deepEqual([row.id, row.cleared], [before.id, true]);
+    assert.equal(await byImportedId("mod-1"), undefined);
+});

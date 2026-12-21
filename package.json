@@ -15,7 +15,7 @@
 		"@fastify/cookie": "^11.1.5",
 		"@fastify/static": "^11.0.0",
 		"fastify": "^5.12.8",
-		"plaid": "^52.0.0"
+		"plaid": "^53.0.0"
 	},
 	"scripts": {
 		"test": "node --test --test-reporter=spec 'test/**/*.test.js'",

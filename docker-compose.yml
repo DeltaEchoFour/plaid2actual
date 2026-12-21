@@ -1,13 +1,21 @@
 services:
   plaid2actual:
     image: owlcaribou/plaid2actual:latest
+    # The app speaks plain HTTP: keep this port off the internet and put an HTTPS reverse proxy in front of it
+    # (see "Running it safely" in the README).
     ports:
       - "3000:3000"
     volumes:
       - ./config:/config
     restart: unless-stopped
+    # Locked down: no extra privileges, no Linux capabilities, and a read-only filesystem apart from /config and /tmp.
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
     # Optional: keep importing after a restart without logging in. Read "Keeping imports running after a
     # restart" in the README first, since it lowers how well your saved credentials are protected.
     # To use it, delete just the "#" character at the start of each of the five lines below (the next two and

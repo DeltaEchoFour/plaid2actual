@@ -25,6 +25,14 @@ const CSP = [
     "frame-ancestors 'none'",
 ].join("; ");
 
+/** An error as it is logged: name, message, stack and status only, along with its cause. Never the request or response it carries. */
+function safeError(e, depth = 0) {
+    if (!(e instanceof Error)) return e;
+    const out = { type: e.name, message: e.message, stack: e.stack, code: e.code, statusCode: e.statusCode };
+    if (e.cause !== undefined && depth < 3) out.cause = safeError(e.cause, depth + 1);
+    return out;
+}
+
 /**
  * The web app: JSON API under /api plus the static UI.
  *
@@ -45,7 +53,7 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
             stream: logStream,
             // Errors are logged by name, message and stack only. Library errors (Plaid's, for one) can carry the request or
             // response they came from, and those must never reach the logs.
-            serializers: { err: ({ type, message, stack, code, statusCode }) => ({ type, message, stack, code, statusCode }) },
+            serializers: { err: safeError, error: safeError, cause: safeError },
         },
         trustProxy: true,
     });

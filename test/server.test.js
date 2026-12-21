@@ -145,7 +145,7 @@ const tx = (id, account_id, date, amount, extra = {}) => ({
 
 // --- App helpers --------------------------------------------------------------------------------
 
-async function makeApp({ plaidEnv = "production", daysBackToSync } = {}) {
+async function makeApp({ plaidEnv = "production", daysBackToSync, logStream } = {}) {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "p2a-server-")), "db.json");
     const db = await openDb(file);
     const plaid = fakePlaid();
@@ -157,7 +157,7 @@ async function makeApp({ plaidEnv = "production", daysBackToSync } = {}) {
         const keys = createKeyring();
         const service = createService({ db, keys, actual: runner, plaidFactory: plaid.factory, clock, plaidEnv, unlockKeyFile: () => unlockFile, ...(daysBackToSync ? { daysBackToSync } : {}) });
         service.unlockAtStartup();
-        const app = buildApp({ db, keys, service, clock });
+        const app = buildApp({ db, keys, service, clock, ...(logStream ? { logStream } : {}) });
         await app.ready();
         return { keys, service, app };
     };
@@ -333,11 +333,38 @@ describe("sessions", () => {
         assert.equal((await ctx.call("GET", "/api/status")).status, 200);
 
         const [name, value] = ctx.cookie.split("=");
-        const forged = `${name}=${value.replace(/^[^.]+/, "someone-else")}`;
+        const forged = `${name}=${value.replace(/^[^.]+/, "someone-else")}`; // the signature no longer matches
         assert.equal((await ctx.call("GET", "/api/status", undefined, { cookie: forged })).status, 401);
 
         ctx.advance(8 * 24 * 60 * 60 * 1000);
         assert.equal((await ctx.call("GET", "/api/status")).status, 401);
+    });
+
+    test("an unexpected error is logged without anything it carries, such as a request or response", async () => {
+        const lines = [];
+        const ctx = await makeApp({ logStream: { write: (l) => lines.push(l) } });
+        await signUp(ctx);
+        ctx.service.status = () => {
+            throw Object.assign(new Error("boom"), { config: { data: "client_secret=SECRET-IN-CONFIG" }, body: { access_token: "TOKEN-IN-BODY" } });
+        };
+        const r = await ctx.call("GET", "/api/status");
+        assert.equal(r.status, 500);
+        const log = lines.join("");
+        assert.match(log, /boom/);
+        assert.doesNotMatch(log, /SECRET-IN-CONFIG|TOKEN-IN-BODY/);
+    });
+
+    test("logging out ends the session even for a copy of its cookie", async () => {
+        const ctx = await makeApp();
+        await signUp(ctx);
+        const copy = ctx.cookie;
+        assert.equal((await ctx.call("GET", "/api/status", undefined, { cookie: copy })).status, 200);
+        assert.equal((await ctx.call("POST", "/api/logout", {})).status, 200);
+        assert.equal((await ctx.call("GET", "/api/status", undefined, { cookie: copy })).status, 401, "a stolen cookie is dead after logout");
+        // Another session of the same user is not affected.
+        const other = await ctx.call("POST", "/api/login", { password: "correct horse battery" });
+        const otherCookie = sessionCookie(other.res);
+        assert.equal((await ctx.call("GET", "/api/status", undefined, { cookie: otherCookie })).status, 200);
     });
 
     test("/api/health stays 200 when nothing is waiting for a login", async () => {

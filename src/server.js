@@ -35,10 +35,20 @@ const CSP = [
  *   service: ReturnType<typeof import("./service.js").createService>,
  *   clock?: () => Date,
  *   logLevel?: string,
+ *   logStream?: {write: (line: string) => void},
  * }} deps
  */
-export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes(32).toString("hex"), clock = () => new Date(), logLevel = "error" }) {
-    const app = Fastify({ logger: { level: logLevel }, trustProxy: true });
+export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes(32).toString("hex"), clock = () => new Date(), logLevel = "error", logStream }) {
+    const app = Fastify({
+        logger: {
+            level: logLevel,
+            stream: logStream,
+            // Errors are logged by name, message and stack only. Library errors (Plaid's, for one) can carry the request or
+            // response they came from, and those must never reach the logs.
+            serializers: { err: ({ type, message, stack, code, statusCode }) => ({ type, message, stack, code, statusCode }) },
+        },
+        trustProxy: true,
+    });
     const sessions = createSessions({ clock });
     const throttle = createThrottle({ clock });
 
@@ -153,7 +163,7 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
     });
 
     app.post("/api/logout", async (request, reply) => {
-        sessions.clear(reply);
+        sessions.clear(request, reply);
         return { ok: true };
     });
 

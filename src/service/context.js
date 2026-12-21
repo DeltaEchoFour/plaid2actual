@@ -55,6 +55,6 @@ export function createContext({ db, keys, actual, plaidFactory = createPlaidClie
         db, keys, actual, clock, plaidEnv, unlockKeyFile,
         running, exchanges,
         readUser, updateUser, keyFor, plaidFor, actualCreds, external,
-        usageFor: (user, state) => usageFor(user, state, plaidEnv),
+        connectionUsage: (user, state) => usageFor(user, state, plaidEnv),
     };
 }

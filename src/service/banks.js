@@ -5,14 +5,14 @@ import { UserError, LinkMode, DAYS_REQUESTED, EXCHANGE_TIMEOUT_SECONDS, own, env
 
 /** Linking, relinking, refreshing and unlinking banks. */
 export function createBanks(ctx) {
-    const { clock, plaidEnv, running, exchanges, readUser, updateUser, keyFor, plaidFor, external, usageFor } = ctx;
+    const { clock, plaidEnv, running, exchanges, readUser, updateUser, keyFor, plaidFor, external, connectionUsage } = ctx;
 
     function listBanks(userId) {
         const user = readUser(userId);
         const state = envState(user, plaidEnv);
         const mappedTo = Object.fromEntries(Object.entries(state.mappings).map(([actualId, m]) => [m.plaidAccountId, actualId]));
         return {
-            usage: usageFor(user, state),
+            usage: connectionUsage(user, state),
             banks: Object.entries(state.items).map(([itemId, item]) => ({
                 itemId,
                 bank: item.bank,
@@ -121,7 +121,6 @@ export function createBanks(ctx) {
         return { bank, accounts: accounts.length };
     }
 
-    /** Finish linking a new bank. Refuses accounts that are already linked, so a duplicate doesn't use a connection. */
     /**
      * Link a new bank: exchange Link's public token for an access token. That exchange is what permanently uses a
      * connection, so a bank login that is (or may be) already linked is refused before it. The check and the
@@ -205,10 +204,6 @@ export function createBanks(ctx) {
     }
 
     /**
-     * Called after Link update mode succeeds: the bank may now share different accounts. The bank's error is
-     * cleared only once Plaid confirms it works by returning its accounts.
-     */
-    /**
      * Start a bank's sync over: the next import fetches its history again, from each mapped account's start date.
      * Keeps the bank, its accounts and mappings, and uses no Plaid connection. Transactions still in Actual are
      * matched by their Plaid id, so only missing ones (e.g. deleted in Actual) come back.
@@ -224,6 +219,10 @@ export function createBanks(ctx) {
         return { reset: true };
     }
 
+    /**
+     * Called after Link update mode succeeds: the bank may now share different accounts. The bank's error is
+     * cleared only once Plaid confirms it works by returning its accounts.
+     */
     function markRelinked(userId, itemId) {
         return refreshItemAccounts(userId, itemId, { clearError: true });
     }

@@ -7,7 +7,7 @@ import { UserError, MAX_RUNS, own, envState, isPlaidConfigured, isActualConfigur
 
 /** Importing transactions, checking balances, and the overview. */
 export function createImporting(ctx) {
-    const { actual, clock, plaidEnv, running, readUser, updateUser, keyFor, plaidFor, actualCreds, external, usageFor } = ctx;
+    const { actual, clock, plaidEnv, running, readUser, updateUser, keyFor, plaidFor, actualCreds, external, connectionUsage } = ctx;
 
     /**
      * Import transactions for the user's mapped accounts.
@@ -202,7 +202,7 @@ export function createImporting(ctx) {
             actualConfigured: isActualConfigured(user),
             banks: Object.keys(state.items).length,
             mappings: Object.keys(state.mappings).length,
-            usage: usageFor(user, state),
+            usage: connectionUsage(user, state),
             needsRelink: Object.entries(state.items)
                 .filter(([, i]) => RELINK_ERROR_CODES.has(i.lastError?.code))
                 .map(([itemId, i]) => ({ itemId, bank: i.bank })),

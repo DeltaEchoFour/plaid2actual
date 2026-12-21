@@ -1,6 +1,8 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { until, PLAID_SECRET, ACTUAL_API_KEY, ACCESS_TOKEN, state, runnerCalls, checking, makeApp, sessionCookie, signUp, configure, linkBank } from "./support/server-harness.js";
+import { useActualBudget, until, PLAID_SECRET, ACTUAL_API_KEY, ACCESS_TOKEN, state, runnerCalls, checking, makeApp, sessionCookie, signUp, configure, linkBank } from "./support/server-harness.js";
+
+useActualBudget();
 
 describe("settings", () => {
     test("Plaid settings: validated, and the secret is write-only and encrypted", async () => {

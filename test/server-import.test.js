@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import * as actual from "@actual-app/api";
 import crypto from "node:crypto";
 import { createCipher } from "../src/secrets.js";
-import { state, checking, card, plaidError, tx, makeApp, signUp, configure, LINK_ACCOUNTS, linkBank } from "./support/server-harness.js";
+import { useActualBudget, state, checking, card, plaidError, tx, makeApp, signUp, configure, LINK_ACCOUNTS, linkBank } from "./support/server-harness.js";
+
+useActualBudget();
 
 describe("mappings", () => {
     test("map Actual accounts to Plaid accounts, one to one", async () => {

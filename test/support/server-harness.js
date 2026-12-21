@@ -12,7 +12,7 @@ import { buildApp } from "../../src/server.js";
 import { ActualError } from "../../src/actual.js";
 
 // Shared setup for the server tests (test/server-*.test.js): a real, throwaway Actual budget behind a fake runner, a fake Plaid,
-// and a full app per test. Importing this file starts the Actual budget before the tests of that file and removes it after.
+// and a full app per test. Test files that use Actual call useActualBudget().
 
 
 /** Wait until `check()` is true, for up to 10 seconds: a busy machine can take far longer than a few event-loop turns. */
@@ -53,22 +53,25 @@ const runner = {
     },
 };
 
-before(async () => {
-    actualDir = fs.mkdtempSync(path.join(os.tmpdir(), "p2a-server-actual-"));
-    await actual.init({ dataDir: actualDir, verbose: false });
-    let budgetId;
-    await actual.runImport("p2a-server-test", async () => {
-        checking = await actual.createAccount({ name: "Checking", offbudget: false }, 0);
-        card = await actual.createAccount({ name: "Card", offbudget: false }, 0);
-        budgetId = (await actual.getBudgets()).find((b) => b.name === "p2a-server-test")?.id;
+/** Start the throwaway Actual budget before this file's tests and remove it after. Call once at the top of a test file that uses Actual. */
+export function useActualBudget() {
+    before(async () => {
+        actualDir = fs.mkdtempSync(path.join(os.tmpdir(), "p2a-server-actual-"));
+        await actual.init({ dataDir: actualDir, verbose: false });
+        let budgetId;
+        await actual.runImport("p2a-server-test", async () => {
+            checking = await actual.createAccount({ name: "Checking", offbudget: false }, 0);
+            card = await actual.createAccount({ name: "Card", offbudget: false }, 0);
+            budgetId = (await actual.getBudgets()).find((b) => b.name === "p2a-server-test")?.id;
+        });
+        await actual.loadBudget(budgetId);
     });
-    await actual.loadBudget(budgetId);
-});
 
-after(async () => {
-    await actual.shutdown();
-    fs.rmSync(actualDir, { recursive: true, force: true });
-});
+    after(async () => {
+        await actual.shutdown();
+        fs.rmSync(actualDir, { recursive: true, force: true });
+    });
+}
 
 // --- Fake Plaid ---------------------------------------------------------------------------------
 
@@ -149,7 +152,7 @@ export const tx = (id, account_id, date, amount, extra = {}) => ({
 
 // --- App helpers --------------------------------------------------------------------------------
 
-export async function makeApp({ plaidEnv = "production", daysBackToSync, logStream } = {}) {
+export async function makeApp({ plaidEnv = "production", logStream } = {}) {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "p2a-server-")), "db.json");
     const db = await openDb(file);
     const plaid = fakePlaid();
@@ -159,7 +162,7 @@ export async function makeApp({ plaidEnv = "production", daysBackToSync, logStre
     // A "process": its own keyring and session key, like one run of the container.
     const boot = async () => {
         const keys = createKeyring();
-        const service = createService({ db, keys, actual: runner, plaidFactory: plaid.factory, clock, plaidEnv, unlockKeyFile: () => unlockFile, ...(daysBackToSync ? { daysBackToSync } : {}) });
+        const service = createService({ db, keys, actual: runner, plaidFactory: plaid.factory, clock, plaidEnv, unlockKeyFile: () => unlockFile });
         service.unlockAtStartup();
         const app = buildApp({ db, keys, service, clock, ...(logStream ? { logStream } : {}) });
         await app.ready();

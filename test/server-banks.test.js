@@ -1,7 +1,9 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import * as actual from "@actual-app/api";
-import { until, ACCESS_TOKEN, checking, card, plaidError, tx, makeApp, signUp, configure, LINK_ACCOUNTS, linkBank } from "./support/server-harness.js";
+import { useActualBudget, until, ACCESS_TOKEN, checking, card, plaidError, tx, makeApp, signUp, configure, LINK_ACCOUNTS, linkBank } from "./support/server-harness.js";
+
+useActualBudget();
 
 describe("banks", () => {
     test("Plaid must be set up before linking", async () => {

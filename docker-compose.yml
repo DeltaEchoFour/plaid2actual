@@ -8,11 +8,14 @@ services:
     volumes:
       - ./config:/config
     restart: unless-stopped
-    # Locked down: no extra privileges, no Linux capabilities, and a read-only filesystem apart from /config and /tmp.
+    # Locked down: no extra privileges, only the one Linux capability below, and a read-only filesystem apart from /config
+    # and /tmp. DAC_OVERRIDE lets the app write to ./config even when you created that folder yourself (it isn't owned by root).
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      - DAC_OVERRIDE
     read_only: true
     tmpfs:
       - /tmp

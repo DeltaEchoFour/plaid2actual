@@ -29,7 +29,7 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 - Add or update tests in `test/` for any behavior change or bug fix.
 - Prefer table-driven loops over near-identical tests when cases differ only in inputs and expected output (see `test/config.test.js`).
 - `test/actual.test.js` runs against a real, throwaway local Actual budget. Use it for anything that touches reconciliation instead of mocking the Actual API.
-- API tests use `fastify.inject` with a fake Plaid client and a real local Actual budget behind a fake runner (see `test/server.test.js`). Tests must never hit the network or real config.
+- API tests use `fastify.inject` with a fake Plaid client and a real local Actual budget behind a fake runner (`test/server-*.test.js`: `server-auth` for the account, login and sessions; `server-settings`; `server-banks`; `server-import`, which share the setup in `test/support/server-harness.js`). Tests must never hit the network or real config.
 
 ### Plaid usage
 

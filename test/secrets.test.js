@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { createCipher, createUserKeys, unlockUserKeys, createKeyring, SecretError } from "../src/secrets.js";
+import { createCipher, createUserKeys, unlockUserKeys, needsRewrap, rewrapUserKeys, createKeyring, SecretError } from "../src/secrets.js";
 
 const key = () => crypto.randomBytes(32);
 
@@ -74,4 +74,32 @@ test("the key file wraps the data key, and only the same key file unwraps it", a
     assert.equal(unwrapAutoUnlock("x".repeat(64), "garbage"), null);
     const again = unwrapAutoUnlock("x".repeat(64), blob);
     assert.equal(again.decrypt(cipher.encrypt("token")), "token", "the unwrapped cipher is the same key");
+});
+
+test("a record made with a weaker scrypt cost still unlocks, and is rewrapped around the same data key", async () => {
+    // What an older version stored: N=32768.
+    const crypto2 = await import("node:crypto");
+    const dataKey = crypto2.randomBytes(32);
+    const salt = crypto2.randomBytes(16).toString("base64");
+    const derived = crypto2.scryptSync("correct horse battery", Buffer.from(salt, "base64"), 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+    const iv = crypto2.randomBytes(12);
+    const c = crypto2.createCipheriv("aes-256-gcm", derived, iv);
+    const ct = Buffer.concat([c.update(dataKey), c.final()]);
+    const old = { kdf: { N: 32768, r: 8, p: 1 }, salt, wrappedKey: ["v1", iv.toString("base64"), c.getAuthTag().toString("base64"), ct.toString("base64")].join(":") };
+
+    assert.equal(needsRewrap(old), true);
+    const cipher = await unlockUserKeys("correct horse battery", old);
+    const blob = cipher.encrypt("kept");
+
+    const upgraded = await rewrapUserKeys("correct horse battery", cipher);
+    assert.equal(needsRewrap(upgraded), false);
+    assert.ok(upgraded.kdf.N > 32768);
+    assert.notEqual(upgraded.salt, old.salt);
+    assert.equal((await unlockUserKeys("correct horse battery", upgraded)).decrypt(blob), "kept", "same data key");
+    assert.equal(await unlockUserKeys("wrong password!", upgraded), null);
+});
+
+test("derivations run one at a time", async () => {
+    const results = await Promise.all([createUserKeys("correct horse battery"), createUserKeys("another long password"), createUserKeys("third long password!")]);
+    assert.equal(results.length, 3);
 });

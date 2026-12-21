@@ -8,7 +8,9 @@ export class SecretError extends Error {
     name = "SecretError";
 }
 
-const KDF = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+// scrypt cost for new passwords (OWASP's current minimum for scrypt is N=2^17, r=8, p=1: about 128 MiB and a fraction of a second).
+// A stored record keeps the cost it was made with, and is upgraded at the next login (needsRewrap).
+const KDF = { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 };
 
 function seal(key, plaintext) {
     const iv = crypto.randomBytes(12);
@@ -75,8 +77,12 @@ export function unwrapAutoUnlock(secret, blob) {
     }
 }
 
-async function passwordKey(password, salt, kdf) {
-    return scrypt(password, Buffer.from(salt, "base64"), 32, kdf);
+// One derivation at a time: each takes about 128 MiB, so parallel logins must not pile up in memory.
+let derivations = Promise.resolve();
+function passwordKey(password, salt, kdf) {
+    const run = derivations.then(() => scrypt(password, Buffer.from(salt, "base64"), 32, kdf));
+    derivations = run.catch(() => {});
+    return run;
 }
 
 /**
@@ -89,6 +95,19 @@ export async function createUserKeys(password) {
     const salt = crypto.randomBytes(16).toString("base64");
     const wrappedKey = seal(await passwordKey(password, salt, KDF), dataKey);
     return { record: { kdf: { N: KDF.N, r: KDF.r, p: KDF.p }, salt, wrappedKey }, cipher: createCipher(dataKey) };
+}
+
+/** True when a stored record was made with a weaker scrypt cost than new ones get. */
+export const needsRewrap = (record) => !(record?.kdf?.N >= KDF.N);
+
+/**
+ * The same data key wrapped again with the current scrypt cost and a fresh salt, for a user whose password was just verified.
+ * @returns {Promise<{kdf: object, salt: string, wrappedKey: string}>} the new record
+ */
+export async function rewrapUserKeys(password, cipher) {
+    const salt = crypto.randomBytes(16).toString("base64");
+    const wrappedKey = seal(await passwordKey(password, salt, KDF), dataKeys.get(cipher));
+    return { kdf: { N: KDF.N, r: KDF.r, p: KDF.p }, salt, wrappedKey };
 }
 
 /**

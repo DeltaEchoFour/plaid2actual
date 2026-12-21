@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import fastifyCookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
-import { createUserKeys, unlockUserKeys, SecretError } from "./secrets.js";
+import { createUserKeys, unlockUserKeys, needsRewrap, rewrapUserKeys, SecretError } from "./secrets.js";
 import { createSessions, createThrottle } from "./auth.js";
 import { UserError } from "./service.js";
 
@@ -166,6 +166,19 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
         // Unlocked until the next restart, so scheduled imports keep running after logout.
         keys.set(user.id, cipher);
         throttle.succeed(LOGIN_THROTTLE_KEY);
+        if (needsRewrap(user.keys)) {
+            // An account made with a weaker scrypt cost: upgrade it now that the password is known. The data key stays the same,
+            // so everything stored (and the key file's wrapping, if used) keeps working. Failing here must not block the login.
+            try {
+                const upgraded = await rewrapUserKeys(password, cipher);
+                await db.update((draft) => {
+                    const u = draft.users.find((x) => x.id === user.id);
+                    if (u) u.keys = upgraded;
+                });
+            } catch (e) {
+                request.log.warn(`Could not upgrade the password protection: ${e.message}`);
+            }
+        }
         sessions.issue(request, reply, user.id);
         return { user: publicUser(user) };
     });

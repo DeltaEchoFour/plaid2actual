@@ -308,6 +308,40 @@ describe("account setup and login", () => {
     });
 });
 
+/** The stored keys of an account made by an older version, with the weaker scrypt cost (N=32768). */
+function weakKeys(password) {
+    const dataKey = crypto.randomBytes(32);
+    const salt = crypto.randomBytes(16).toString("base64");
+    const derived = crypto.scryptSync(password, Buffer.from(salt, "base64"), 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv("aes-256-gcm", derived, iv);
+    const ct = Buffer.concat([c.update(dataKey), c.final()]);
+    return { kdf: { N: 32768, r: 8, p: 1 }, salt, wrappedKey: ["v1", iv.toString("base64"), c.getAuthTag().toString("base64"), ct.toString("base64")].join(":") };
+}
+
+describe("accounts made with a weaker password cost", () => {
+    test("logging in upgrades them, and a wrong password changes nothing", async () => {
+        const ctx = await makeApp();
+        await signUp(ctx);
+        await ctx.db.update((d) => (d.users[0].keys = weakKeys("correct horse battery")));
+        await ctx.restart();
+        const before = ctx.db.read().users[0].keys;
+
+        assert.equal((await ctx.call("POST", "/api/login", { password: "wrong password!" }, { cookie: null })).status, 401);
+        assert.deepEqual(ctx.db.read().users[0].keys, before, "not touched by a wrong password");
+
+        assert.equal((await ctx.call("POST", "/api/login", { password: "correct horse battery" }, { cookie: null })).status, 200);
+        const after = ctx.db.read().users[0].keys;
+        assert.ok(after.kdf.N > 32768);
+        assert.notEqual(after.wrappedKey, before.wrappedKey);
+
+        // The upgraded record still works for the next login, and the old password rules still apply.
+        await ctx.restart();
+        assert.equal((await ctx.call("POST", "/api/login", { password: "correct horse battery" }, { cookie: null })).status, 200);
+        assert.deepEqual(ctx.db.read().users[0].keys, after, "already current: left alone");
+    });
+});
+
 describe("sessions", () => {
     const protectedRoutes = [
         ["GET", "/api/settings/auto-unlock"], ["PUT", "/api/settings/auto-unlock"],

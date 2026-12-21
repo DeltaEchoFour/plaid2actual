@@ -8,8 +8,8 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 
 - `src/index.js`: entry point. Wires everything together, serves on port 3000 and starts the scheduler.
 - `src/server.js`: Fastify app (`buildApp`): the JSON API under `/api`, sessions and the static UI in `public/`.
-- `src/auth.js`: signed-cookie sessions and login throttling.
-- `src/service.js`: everything a signed-in user can do (settings, link/relink/unlink, mappings, import, balance check). Reads and writes the db.
+- `src/auth.js`: signed session cookies (the session itself lives in server memory, so logging out ends it) and login throttling.
+- `src/service.js` and `src/service/`: everything a signed-in user can do. `service.js` composes the modules (`createService`) and re-exports what the rest of the app imports; `context.js` holds what they share (dependencies, in-progress state, `keyFor`, `plaidFor`, `actualCreds`, `external`); `shared.js` the helpers, constants and `UserError` that need no dependencies; then one module per topic: `settings.js` (Plaid/Actual/sync settings, budget choice), `autounlock.js`, `banks.js` (link, relink, refresh, unlink), `mappings.js`, `importing.js` (import, balance check, overview). They read and write the db.
 - `src/scheduler.js`: runs each user's import every `sync.intervalMinutes`.
 - `src/db.js`: the database: one JSON file (`/config/db.json`), serialized atomic writes.
 - `src/secrets.js`: AES-GCM encryption of stored secrets with a per-user data key, wrapped with a key derived from the user's password (scrypt). The in-memory keyring holds unlocked keys.
@@ -29,7 +29,7 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 - Add or update tests in `test/` for any behavior change or bug fix.
 - Prefer table-driven loops over near-identical tests when cases differ only in inputs and expected output (see `test/config.test.js`).
 - `test/actual.test.js` runs against a real, throwaway local Actual budget. Use it for anything that touches reconciliation instead of mocking the Actual API.
-- API tests use `fastify.inject` with a fake Plaid client and a real local Actual budget behind a fake runner (see `test/server.test.js`). Tests must never hit the network or real config.
+- API tests use `fastify.inject` with a fake Plaid client and a real local Actual budget behind a fake runner (`test/server-*.test.js`: `server-auth` for the account, login and sessions; `server-settings`; `server-banks`; `server-import`, which share the setup in `test/support/server-harness.js`). Tests must never hit the network or real config.
 
 ### Plaid usage
 
@@ -45,10 +45,12 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 
 - plaid2actual connects to Actual with an API key (`sessionToken`), never the server password. Don't add a password sign-in.
 - All Actual API use goes through the runner in `src/actual.js` (`withBudget` / `listBudgets`). `@actual-app/api` is a process-wide singleton, so never call it directly from request handlers.
-- Secrets (Plaid secret, bank access tokens, Actual API key and end-to-end encryption password) are stored only via the user's cipher (`keyFor(userId)` in `src/service.js`) and are write-only in the API: return `hasX: true`, never the value.
+- Secrets (Plaid secret, bank access tokens, Actual API key and end-to-end encryption password) are stored only via the user's cipher (`keyFor(userId)` in `src/service/context.js`) and are write-only in the API: return `hasX: true`, never the value.
 - The password is the only key to stored secrets. Never store the password, a hash of it, or an unwrapped data key on disk, and never add a server-wide key that could decrypt them. The one exception is the opt-in "keep importing after a restart" (`autoUnlock`): the data key wrapped with the contents of a Docker secret file (`/run/secrets/unlock_key`, read by `readUnlockKeyFile`), never with anything stored in `/config`. It must stay off by default, need the password to turn on, and keep every API route except imports behind a login. Keep its risks and best practices in the README. After a restart, keys are locked until login; code that needs secrets must handle the locked state (423).
 - The Actual runner deletes Actual's local data (budget copy, server token, budget keys) after every session and at startup. Keep it that way: it would otherwise be readable without the password.
-- Session cookies are signed with a random per-process key, so a restart logs everyone out (which is what unlocks the keys again).
+- A session cookie holds a random id, signed with a random per-process key, and the sessions are remembered only in memory: logging out ends the session even for a copied cookie, and a restart logs everyone out (which is what unlocks the keys again). Don't persist sessions or make them stateless again.
+- The app speaks plain HTTP and is meant for a trusted network or behind an HTTPS reverse proxy. Keep the README's "Running it safely" section accurate, and never document or default to exposing it publicly.
+- The example compose file and the CI smoke test run the container read-only with all capabilities dropped (`/config` and `/tmp` are the only writable paths). Any new runtime write location must be under one of them, and the smoke test must still pass.
 - Every API route except session/setup/login/logout must require a session (the `sessions` test lists them; add new routes there).
 - There is one account with a password and no username, and no password reset. Don't add flows that replace the password without the current one.
 

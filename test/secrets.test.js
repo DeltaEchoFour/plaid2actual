@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { createCipher, createUserKeys, unlockUserKeys, createKeyring, SecretError } from "../src/secrets.js";
+import { weakKeys } from "./support/weak-keys.js";
+import { createCipher, createUserKeys, unlockUserKeys, needsRewrap, rewrapUserKeys, createKeyring, SecretError } from "../src/secrets.js";
 
 const key = () => crypto.randomBytes(32);
 
@@ -74,4 +75,24 @@ test("the key file wraps the data key, and only the same key file unwraps it", a
     assert.equal(unwrapAutoUnlock("x".repeat(64), "garbage"), null);
     const again = unwrapAutoUnlock("x".repeat(64), blob);
     assert.equal(again.decrypt(cipher.encrypt("token")), "token", "the unwrapped cipher is the same key");
+});
+
+test("a record made with a weaker scrypt cost still unlocks, and is rewrapped around the same data key", async () => {
+    const old = weakKeys("correct horse battery"); // what an older version stored
+
+    assert.equal(needsRewrap(old), true);
+    const cipher = await unlockUserKeys("correct horse battery", old);
+    const blob = cipher.encrypt("kept");
+
+    const upgraded = await rewrapUserKeys("correct horse battery", cipher);
+    assert.equal(needsRewrap(upgraded), false);
+    assert.ok(upgraded.kdf.N > 32768);
+    assert.notEqual(upgraded.salt, old.salt);
+    assert.equal((await unlockUserKeys("correct horse battery", upgraded)).decrypt(blob), "kept", "same data key");
+    assert.equal(await unlockUserKeys("wrong password!", upgraded), null);
+});
+
+test("several derivations at once all finish", async () => {
+    const results = await Promise.all([createUserKeys("correct horse battery"), createUserKeys("another long password"), createUserKeys("third long password!")]);
+    assert.equal(results.length, 3);
 });

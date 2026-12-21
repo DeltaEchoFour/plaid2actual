@@ -87,7 +87,9 @@ jobs:
           fail() { echo "::error::$1"; docker logs p2a-smoke; exit 1; }
           mkdir -p "$RUNNER_TEMP/p2a-config"
           # A fast health check, so the image's own HEALTHCHECK is tested too (it is every 30 s by default).
+          # Started with the same restrictions as docker-compose.yml, so the image is proven to work with them.
           docker run -d --name p2a-smoke -p 3000:3000 -v "$RUNNER_TEMP/p2a-config:/config" \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
             --health-interval 2s --health-start-period 30s --health-retries 5 plaid2actual:smoke
           for i in $(seq 1 45); do
             [ "$(docker inspect -f '{{.State.Running}}' p2a-smoke)" = "true" ] || fail "The container stopped."
@@ -101,6 +103,10 @@ jobs:
           curl -sf http://127.0.0.1:3000/api/session | grep -q '"setupRequired":true' || fail "Unexpected session answer."
           curl -sf http://127.0.0.1:3000/ | grep -q '<title>plaid2actual</title>' || fail "The web page isn't served."
           curl -sf -o /dev/null http://127.0.0.1:3000/app.js || fail "The page's scripts aren't served."
+          # The one place the app writes besides its cache: creating the account saves the database.
+          curl -sf -X POST -H 'Content-Type: application/json' -d '{"password":"smoke-test-password-1"}' http://127.0.0.1:3000/api/setup > /dev/null \
+            || fail "Creating the account failed (can the container write to /config?)."
+          [ -s "$RUNNER_TEMP/p2a-config/db.json" ] || fail "The database wasn't saved."
           echo "The image starts, is healthy and serves the app."
 
       - name: Stop the smoke test container

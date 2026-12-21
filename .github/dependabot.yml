@@ -1,0 +1,28 @@
+# Weekly update PRs for npm packages, the GitHub Actions the workflows use (pinned by commit) and the Docker base image.
+# Minor and patch updates come as one PR per ecosystem; major versions get their own. The prefix keeps them out of release notes.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "[skip changelog]"
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "[skip changelog]"
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "[skip changelog]"

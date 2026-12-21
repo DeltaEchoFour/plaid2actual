@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import fastifyCookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
-import { createUserKeys, unlockUserKeys, SecretError } from "./secrets.js";
+import { createUserKeys, unlockUserKeys, needsRewrap, rewrapUserKeys, SecretError } from "./secrets.js";
 import { createSessions, createThrottle } from "./auth.js";
 import { UserError } from "./service.js";
 
@@ -25,6 +25,14 @@ const CSP = [
     "frame-ancestors 'none'",
 ].join("; ");
 
+/** An error as it is logged: name, message, stack and status only, along with its cause. Never the request or response it carries. */
+function safeError(e, depth = 0) {
+    if (!(e instanceof Error)) return e;
+    const out = { type: e.name, message: e.message, stack: e.stack, code: e.code, statusCode: e.statusCode };
+    if (e.cause !== undefined && depth < 3) out.cause = safeError(e.cause, depth + 1);
+    return out;
+}
+
 /**
  * The web app: JSON API under /api plus the static UI.
  *
@@ -35,10 +43,20 @@ const CSP = [
  *   service: ReturnType<typeof import("./service.js").createService>,
  *   clock?: () => Date,
  *   logLevel?: string,
+ *   logStream?: {write: (line: string) => void},
  * }} deps
  */
-export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes(32).toString("hex"), clock = () => new Date(), logLevel = "error" }) {
-    const app = Fastify({ logger: { level: logLevel }, trustProxy: true });
+export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes(32).toString("hex"), clock = () => new Date(), logLevel = "error", logStream }) {
+    const app = Fastify({
+        logger: {
+            level: logLevel,
+            stream: logStream,
+            // Errors are logged by name, message and stack only. Library errors (Plaid's, for one) can carry the request or
+            // response they came from, and those must never reach the logs.
+            serializers: { err: safeError, error: safeError, cause: safeError },
+        },
+        trustProxy: true,
+    });
     const sessions = createSessions({ clock });
     const throttle = createThrottle({ clock });
 
@@ -127,6 +145,7 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
         return { user: publicUser(user) };
     });
 
+    let rewrapFailed = false;
     app.post("/api/login", async (request, reply) => {
         // One account, so throttle all logins together. Keying on the client address could be dodged by
         // spoofing X-Forwarded-For, which trustProxy (needed for HTTPS detection behind a proxy) believes.
@@ -148,12 +167,26 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
         // Unlocked until the next restart, so scheduled imports keep running after logout.
         keys.set(user.id, cipher);
         throttle.succeed(LOGIN_THROTTLE_KEY);
+        if (needsRewrap(user.keys) && !rewrapFailed) {
+            // An account made with a weaker scrypt cost: upgrade it now that the password is known. The data key stays the same,
+            // so everything stored (and the key file's wrapping, if used) keeps working. Failing here must not block the login.
+            try {
+                const upgraded = await rewrapUserKeys(password, cipher);
+                await db.update((draft) => {
+                    const u = draft.users.find((x) => x.id === user.id);
+                    if (u) u.keys = upgraded;
+                });
+            } catch (e) {
+                rewrapFailed = true; // don't repeat the slow derivation at every login
+                request.log.warn({ err: e }, "Could not upgrade the password protection");
+            }
+        }
         sessions.issue(request, reply, user.id);
         return { user: publicUser(user) };
     });
 
     app.post("/api/logout", async (request, reply) => {
-        sessions.clear(reply);
+        sessions.clear(request, reply);
         return { ok: true };
     });
 

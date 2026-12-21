@@ -1,4 +1,6 @@
-/** Login sessions (signed, stateless cookies) and login throttling. */
+/** Login sessions (a signed cookie naming a session the server remembers) and login throttling. */
+
+import crypto from "node:crypto";
 
 export const SESSION_COOKIE = "p2a_session";
 export const SESSION_DAYS = 7;
@@ -7,11 +9,28 @@ export const SESSION_DAYS = 7;
  * @param {{clock?: () => Date}} [opts]
  */
 export function createSessions({ clock = () => new Date() } = {}) {
+    /** session id → {userId, expires}. In memory only, so a restart ends every session, and logging out ends one for real. */
+    const live = new Map();
+    const sweep = () => {
+        const now = clock().getTime();
+        for (const [sid, s] of live) if (s.expires <= now) live.delete(sid);
+    };
+    const sidOf = (request) => {
+        const raw = request.cookies?.[SESSION_COOKIE];
+        if (!raw) return null;
+        const { valid, value } = request.unsignCookie(raw);
+        return valid && value ? value : null;
+    };
+
     return {
-        /** Sign the user in: `userId.expiresAtMs`, HMAC-signed by @fastify/cookie with a per-process key. */
+        /** Sign the user in: a random session id, remembered here and HMAC-signed into the cookie by @fastify/cookie (per-process key). */
         issue(request, reply, userId) {
             const maxAge = SESSION_DAYS * 24 * 60 * 60;
-            reply.setCookie(SESSION_COOKIE, `${userId}.${clock().getTime() + maxAge * 1000}`, {
+            const expires = clock().getTime() + maxAge * 1000;
+            sweep();
+            const sid = crypto.randomBytes(24).toString("hex");
+            live.set(sid, { userId, expires });
+            reply.setCookie(SESSION_COOKIE, sid, {
                 signed: true,
                 httpOnly: true,
                 sameSite: "strict",
@@ -22,21 +41,23 @@ export function createSessions({ clock = () => new Date() } = {}) {
             });
         },
 
-        clear(reply) {
+        /** Log out: forget the session, so a copy of its cookie stops working too. */
+        clear(request, reply) {
+            const sid = sidOf(request);
+            if (sid) live.delete(sid);
             reply.clearCookie(SESSION_COOKIE, { path: "/" });
         },
 
         /** The signed-in user's id, or null when there's no valid, unexpired session. */
         userId(request) {
-            const raw = request.cookies?.[SESSION_COOKIE];
-            if (!raw) return null;
-            const { valid, value } = request.unsignCookie(raw);
-            if (!valid || !value) return null;
-            const dot = value.lastIndexOf(".");
-            const userId = value.slice(0, dot);
-            const expires = Number(value.slice(dot + 1));
-            if (!userId || !Number.isFinite(expires) || expires <= clock().getTime()) return null;
-            return userId;
+            const sid = sidOf(request);
+            const s = sid && live.get(sid);
+            if (!s) return null;
+            if (s.expires <= clock().getTime()) {
+                live.delete(sid);
+                return null;
+            }
+            return s.userId;
         },
     };
 }

@@ -59,7 +59,7 @@ plaid2actual is a small web app that runs in Docker. You set it up once in your 
 - To reach it from outside your home, put an **HTTPS reverse proxy** (Caddy, Traefik, nginx…) in front of it. The proxy must send `X-Forwarded-Proto`, so the session cookie is marked `Secure`. If only the proxy on the same machine needs to reach it, publish the port as `"127.0.0.1:3000:3000"` in `docker-compose.yml`.
 - **Anyone who can reach the port can lock you out.** After 5 wrong passwords in a row, logging in is refused for a while, for everyone. This is one more reason to keep the port private.
 - Checking your password uses about 128 MiB of memory for a moment, on top of what the container otherwise needs. Don't set the container's memory limit below roughly 512 MiB.
-- The example `docker-compose.yml` also drops all Linux capabilities, forbids gaining new privileges and makes the container's filesystem read-only (only `/config` and `/tmp` are writable). The app runs as root inside the container because `/config` would otherwise need a manual `chown` on every existing install, so don't remove these restrictions.
+- The example `docker-compose.yml` also drops all Linux capabilities except `DAC_OVERRIDE` (so it can write to a `./config` folder you created yourself, which isn't owned by root), forbids gaining new privileges and makes the container's filesystem read-only (only `/config` and `/tmp` are writable). The app runs as root inside the container because `/config` would otherwise need a manual `chown` on every existing install, so don't remove these restrictions.
 
 ### Creating an Actual API key
 

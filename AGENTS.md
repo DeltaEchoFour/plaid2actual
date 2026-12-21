@@ -50,7 +50,7 @@ plaid2actual imports bank transactions from Plaid into Actual Budget. It targets
 - The Actual runner deletes Actual's local data (budget copy, server token, budget keys) after every session and at startup. Keep it that way: it would otherwise be readable without the password.
 - A session cookie holds a random id, signed with a random per-process key, and the sessions are remembered only in memory: logging out ends the session even for a copied cookie, and a restart logs everyone out (which is what unlocks the keys again). Don't persist sessions or make them stateless again.
 - The app speaks plain HTTP and is meant for a trusted network or behind an HTTPS reverse proxy. Keep the README's "Running it safely" section accurate, and never document or default to exposing it publicly.
-- The example compose file and the CI smoke test run the container read-only with all capabilities dropped (`/config` and `/tmp` are the only writable paths). Any new runtime write location must be under one of them, and the smoke test must still pass.
+- The example compose file and the CI smoke test run the container read-only with all capabilities dropped except `DAC_OVERRIDE`, which writing to a user-owned `/config` needs (`/config` and `/tmp` are the only writable paths). Any new runtime write location must be under one of them, and the smoke test must still pass.
 - Every API route except session/setup/login/logout must require a session (the `sessions` test lists them; add new routes there).
 - There is one account with a password and no username, and no password reset. Don't add flows that replace the password without the current one.
 

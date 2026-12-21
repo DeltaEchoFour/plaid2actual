@@ -85,11 +85,12 @@ jobs:
       - name: Smoke test the image
         run: |
           fail() { echo "::error::$1"; docker logs p2a-smoke; exit 1; }
+          # Owned by the runner user, not root: like a ./config folder the user created themselves.
           mkdir -p "$RUNNER_TEMP/p2a-config"
           # A fast health check, so the image's own HEALTHCHECK is tested too (it is every 30 s by default).
           # Started with the same restrictions as docker-compose.yml, so the image is proven to work with them.
           docker run -d --name p2a-smoke -p 3000:3000 -v "$RUNNER_TEMP/p2a-config:/config" \
-            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            --read-only --tmpfs /tmp --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true \
             --health-interval 2s --health-start-period 30s --health-retries 5 plaid2actual:smoke
           for i in $(seq 1 45); do
             [ "$(docker inspect -f '{{.State.Running}}' p2a-smoke)" = "true" ] || fail "The container stopped."

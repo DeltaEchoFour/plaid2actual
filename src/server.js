@@ -145,6 +145,7 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
         return { user: publicUser(user) };
     });
 
+    let rewrapFailed = false;
     app.post("/api/login", async (request, reply) => {
         // One account, so throttle all logins together. Keying on the client address could be dodged by
         // spoofing X-Forwarded-For, which trustProxy (needed for HTTPS detection behind a proxy) believes.
@@ -166,7 +167,7 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
         // Unlocked until the next restart, so scheduled imports keep running after logout.
         keys.set(user.id, cipher);
         throttle.succeed(LOGIN_THROTTLE_KEY);
-        if (needsRewrap(user.keys)) {
+        if (needsRewrap(user.keys) && !rewrapFailed) {
             // An account made with a weaker scrypt cost: upgrade it now that the password is known. The data key stays the same,
             // so everything stored (and the key file's wrapping, if used) keeps working. Failing here must not block the login.
             try {
@@ -176,7 +177,8 @@ export function buildApp({ db, keys, service, sessionSecret = crypto.randomBytes
                     if (u) u.keys = upgraded;
                 });
             } catch (e) {
-                request.log.warn(`Could not upgrade the password protection: ${e.message}`);
+                rewrapFailed = true; // don't repeat the slow derivation at every login
+                request.log.warn({ err: e }, "Could not upgrade the password protection");
             }
         }
         sessions.issue(request, reply, user.id);

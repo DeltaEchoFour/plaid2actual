@@ -6,6 +6,7 @@ import path from "node:path";
 import * as actual from "@actual-app/api";
 import { PlaidError } from "plaid";
 import { openDb } from "../src/db.js";
+import { weakKeys } from "./support/weak-keys.js";
 import crypto from "node:crypto";
 import { createCipher, createKeyring } from "../src/secrets.js";
 import { createService } from "../src/service.js";
@@ -307,17 +308,6 @@ describe("account setup and login", () => {
         assert.equal(r.status, 415);
     });
 });
-
-/** The stored keys of an account made by an older version, with the weaker scrypt cost (N=32768). */
-function weakKeys(password) {
-    const dataKey = crypto.randomBytes(32);
-    const salt = crypto.randomBytes(16).toString("base64");
-    const derived = crypto.scryptSync(password, Buffer.from(salt, "base64"), 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
-    const iv = crypto.randomBytes(12);
-    const c = crypto.createCipheriv("aes-256-gcm", derived, iv);
-    const ct = Buffer.concat([c.update(dataKey), c.final()]);
-    return { kdf: { N: 32768, r: 8, p: 1 }, salt, wrappedKey: ["v1", iv.toString("base64"), c.getAuthTag().toString("base64"), ct.toString("base64")].join(":") };
-}
 
 describe("accounts made with a weaker password cost", () => {
     test("logging in upgrades them, and a wrong password changes nothing", async () => {

@@ -68,6 +68,8 @@ export async function syncItemTransactions(accessToken, cursor, plaid) {
                     access_token: accessToken,
                     cursor: next,
                     count: 500,
+                    // The bank's own description (e.g. a Zelle memo or a check number), imported as the notes.
+                    options: { include_original_description: true },
                 });
                 added.push(...page.added);
                 modified.push(...page.modified);

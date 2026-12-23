@@ -35,6 +35,13 @@ test("follows pagination and returns the final cursor", async () => {
     assert.ok(client.calls.every((c) => c.access_token === "tok"));
 });
 
+test("asks Plaid for the bank's own description on every page", async () => {
+    const client = fakeClient([page([], true, "c1"), page([], false, "c2")]);
+    await syncItemTransactions("tok", "c0", client);
+    assert.equal(client.calls.length, 2);
+    assert.ok(client.calls.every((c) => c.options?.include_original_description === true));
+});
+
 test("first sync sends no cursor", async () => {
     const client = fakeClient([page([], false, "c1", { transactions_update_status: "NOT_READY" })]);
     const result = await syncItemTransactions("tok", undefined, client);

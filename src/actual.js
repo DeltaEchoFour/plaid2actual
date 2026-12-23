@@ -143,7 +143,11 @@ export function mapTransaction(accountId, t) {
     };
 
     const payee = t.merchant_name || t.name;
-    return { ...base, payee_name: payee, imported_payee: t.name || payee };
+    const mapped = { ...base, payee_name: payee, imported_payee: t.name || payee };
+    // The bank's raw description, which Plaid's cleaned-up name can drop (memos, confirmation and check numbers).
+    const description = typeof t.original_description === "string" ? t.original_description.trim() : "";
+    if (description) mapped.notes = description;
+    return mapped;
 }
 
 /**

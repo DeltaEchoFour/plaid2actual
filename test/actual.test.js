@@ -42,6 +42,14 @@ test("mapTransaction uses the merchant name as payee and keeps the raw name as i
     assert.equal(mapTransaction("acct", T("t2", "2025-01-02", 5, { merchant_name: null })).payee_name, "RAW t2");
 });
 
+test("mapTransaction puts the bank's own description in the notes when Plaid sends one", () => {
+    const desc = "#486431 ZELLE DONALD EASTLAKE 1BE1JPVZC";
+    assert.equal(mapTransaction("acct", T("t1", "2025-01-02", 5, { original_description: `  ${desc} ` })).notes, desc);
+    for (const original_description of [undefined, null, "", "   "]) {
+        assert.equal("notes" in mapTransaction("acct", T("t2", "2025-01-02", 5, { original_description })), false, String(original_description));
+    }
+});
+
 test("budgetChoices lists each server budget once, by name", () => {
     assert.deepEqual(
         budgetChoices([
@@ -258,4 +266,22 @@ test("a pending transaction imported earlier is refreshed when Plaid sends it ag
     const row = await byImportedId("mod-2");
     assert.deepEqual([row.id, row.cleared], [before.id, true]);
     assert.equal(await byImportedId("mod-1"), undefined);
+});
+
+test("the bank's description fills in empty notes but never replaces notes already in Actual", async () => {
+    const withDesc = (id, extra = {}) => T(id, "2025-07-01", 20, { original_description: `BANK TEXT ${id}`, ...extra });
+    await applyPlaidChanges(actual, acct, changes({ added: [withDesc("n1")] }));
+    assert.equal((await byImportedId("n1")).notes, "BANK TEXT n1");
+
+    // Imported before notes were filled in, then the user wrote their own on one of them.
+    await actual.importTransactions(acct, [mapTransaction(acct, T("n2", "2025-07-02", 20)), mapTransaction(acct, T("n3", "2025-07-03", 20))]);
+    await actual.updateTransaction((await byImportedId("n3")).id, { notes: "my note" });
+
+    // Re-import history sends them again as added; a later bank update sends them as modified.
+    await applyPlaidChanges(actual, acct, changes({ added: [withDesc("n2", { date: "2025-07-02" }), withDesc("n3", { date: "2025-07-03" })] }));
+    await applyPlaidChanges(actual, acct, changes({ modified: [withDesc("n3", { date: "2025-07-03", amount: 21 })] }));
+
+    assert.equal((await all()).filter((t) => ["n2", "n3"].includes(t.imported_id)).length, 2);
+    assert.equal((await byImportedId("n2")).notes, "BANK TEXT n2");
+    assert.equal((await byImportedId("n3")).notes, "my note");
 });
